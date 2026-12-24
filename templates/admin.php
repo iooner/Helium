@@ -1,0 +1,75 @@
+<main>
+    <h1>Admin</h1>
+    <?php if ($flash): ?>
+        <p class="notice<?= $flash[1] ? ' error' : '' ?>" role="<?= $flash[1] ? 'alert' : 'status' ?>"><?= $e($flash[0]) ?></p>
+    <?php endif ?>
+
+    <?php if ($sites): ?>
+        <section>
+            <h2>Sous-domaines oubliés</h2>
+            <p>Cochez un domaine : si la balise est posée sur un de ses sous-domaines que vous n’avez pas ajouté ici, Helium l’ajoute à la première visite et vous prévient en haut de l’accueil.</p>
+            <form method="post" action="<?= $e($base) ?>/sites/subdomains">
+                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                <?php foreach ($roots as $site): ?>
+                    <label class="check"><input type="checkbox" name="sites[]" value="<?= $e($site['id']) ?>"<?= $site['settings']['subdomains'] ?? false ? ' checked' : '' ?>> Tous les sous-domaines de <?= $e($site['domain']) ?></label>
+                <?php endforeach ?>
+                <button class="quiet">Enregistrer</button>
+            </form>
+        </section>
+    <?php endif ?>
+
+    <section>
+        <h2>Importer depuis Umami</h2>
+        <p>Choisissez l’export d’un site (.zip, ou son fichier website_event.csv). Le site est reconnu à son domaine, et ajouté s’il manque.</p>
+        <form class="row" method="post" enctype="multipart/form-data" action="<?= $e($base) ?>/import">
+            <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+            <label for="file">Export Umami</label>
+            <input id="file" name="file" type="file" accept=".zip,.csv" required>
+            <button>Importer</button>
+        </form>
+        <small>L’import peut prendre une minute. Gardez la page ouverte.</small>
+    </section>
+
+    <section>
+        <h2>Pays des visiteurs</h2>
+        <?php if ($hasCloudflareCountry): ?>
+            <p>Rien à faire : Cloudflare indique déjà le pays de chaque visite.</p>
+        <?php else: ?>
+            <p><?= $hasGeoIp
+                ? 'La base des pays est installée. Une nouvelle édition paraît chaque mois : la tâche cron ci-dessous l’installe pour vous.'
+                : 'Installez la base des pays pour connaître l’origine des visites. Les visites déjà reçues resteront sans pays.' ?></p>
+            <form method="post" action="<?= $e($base) ?>/geoip">
+                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                <button class="quiet"><?= $hasGeoIp ? 'Mettre à jour' : 'Installer' ?></button>
+            </form>
+            <small><a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></small>
+        <?php endif ?>
+    </section>
+
+    <section>
+        <h2>Tâche cron</h2>
+        <p>Facultative. Elle efface les données expirées à l’heure même sans visite, et met la base des pays à jour si elle est installée. Dans cPanel, ouvrez « Tâches Cron », choisissez « Une fois par heure » et collez cette commande :</p>
+        <div class="snippet">
+            <code id="cron"><?= $e($cron) ?></code>
+            <button type="button" data-copy="cron">Copier</button>
+        </div>
+        <small>Gardez cette adresse pour vous : elle contient un code secret.</small>
+    </section>
+
+    <?php if ($sites): ?>
+        <section>
+            <h2>Supprimer un site</h2>
+            <?php foreach ($sites as $site): ?>
+                <details>
+                    <summary><?= $e($site['domain']) ?></summary>
+                    <form method="post" action="<?= $e($base) ?>/sites/delete">
+                        <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+                        <input type="hidden" name="id" value="<?= $e($site['id']) ?>">
+                        <p>Toutes les statistiques de ce site seront perdues.</p>
+                        <button class="danger">Supprimer définitivement</button>
+                    </form>
+                </details>
+            <?php endforeach ?>
+        </section>
+    <?php endif ?>
+</main>

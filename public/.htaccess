@@ -1,0 +1,23 @@
+Require all granted
+Options -Indexes
+
+<IfModule mod_headers.c>
+    # Cloudflare ne garde aucune copie : une mise à jour n'oblige pas à vider son cache.
+    <FilesMatch "\.(js|css|svg)$">
+        Header set CDN-Cache-Control "no-store"
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+    <Files "s.js">
+        Header set Cache-Control "public, max-age=3600"
+        Header set Cross-Origin-Resource-Policy "cross-origin"
+    </Files>
+</IfModule>
+
+# Réglages PHP, et journal que PHP écrit ici chez certains hébergeurs.
+<FilesMatch "^(error_log|\.user\.ini)$">
+    Require all denied
+</FilesMatch>
+
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]

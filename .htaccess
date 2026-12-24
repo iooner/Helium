@@ -1,0 +1,3 @@
+# Seul public/ doit être servi. Protège la base et la configuration
+# si la racine web pointe par erreur sur ce dossier.
+Require all denied

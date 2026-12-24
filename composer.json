@@ -1,0 +1,27 @@
+{
+    "name": "iooner/helium",
+    "description": "Statistiques web simples et respectueuses de la vie privée",
+    "type": "project",
+    "license": "AGPL-3.0-or-later",
+    "require": {
+        "php": ">=8.3",
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-zlib": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0"
+    },
+    "autoload": {
+        "psr-4": { "Helium\\": "src/" }
+    },
+    "autoload-dev": {
+        "psr-4": { "Helium\\Tests\\": "tests/" }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "platform": { "php": "8.3.0" }
+    }
+}

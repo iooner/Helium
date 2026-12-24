@@ -1,0 +1,53 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Helium\App;
+use Helium\Config;
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+const USAGE = <<<TXT
+    Facultatif : tout se fait aussi depuis le navigateur.
+    Usage : php bin/helium <commande>
+
+      migrate                     crée ou met à jour la base
+      site:add <domaine>          déclare un site à suivre
+      umami:import <fichier>      importe l'export d'un site depuis Umami (.zip ou .csv)
+      geoip:import <fichier>      importe DB-IP Lite Country (.csv ou .csv.gz)
+      cron                        met les totaux à jour et efface les données expirées
+
+    TXT;
+
+[$command, $argument] = array_slice($argv, 1) + ['', ''];
+
+try {
+    if (!in_array($command, ['migrate', 'site:add', 'umami:import', 'geoip:import', 'cron'], true)) {
+        fwrite(STDERR, USAGE);
+        exit(2);
+    }
+    $app = new App(Config::load());
+    switch ($command) {
+        case 'migrate':
+            $applied = $app->migrator()->migrate();
+            echo $applied ? 'Migrations appliquées : ' . implode(', ', $applied) : 'Base déjà à jour', "\n";
+            break;
+        case 'site:add':
+            echo 'Site ajouté : ', $app->sites->add($argument), "\n";
+            break;
+        case 'umami:import':
+            echo $app->umami()->import($argument, time()), "\n";
+            $app->maintain(time());
+            break;
+        case 'geoip:import':
+            echo $app->geoIp->import($argument), " plages d'IP importées\n";
+            break;
+        case 'cron':
+            $app->maintain(time());
+            break;
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Erreur : ' . $e->getMessage() . "\n");
+    exit(1);
+}

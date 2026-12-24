@@ -1,0 +1,187 @@
+<p align="center"><img src="public/logo.svg" width="96" alt=""></p>
+
+<h1 align="center">Helium</h1>
+
+<p align="center"><strong>Helium mesure la fréquentation de sites web, sans pister leurs visiteurs.</strong></p>
+
+Il répond à des questions simples : combien de visites, quelles pages, d'où viennent les gens. Il n'utilise aucun cookie sur les sites mesurés, ne suit personne d'un jour ou d'un site à l'autre, et ne revend rien.
+
+Son nom vient de l'hélium : un gaz léger et discret. Le script ajouté aux pages pèse à peine plus d'un kilo-octet.
+
+Helium est développé en Belgique par [iooner](https://iooner.io), d'abord pour ses propres sites. Il s'inspire d'[Umami](https://github.com/umami-software/umami) et de [GoatCounter](https://www.goatcounter.com).
+
+## En bref
+
+- Visiteurs, pages vues, taux de rebond, visiteurs en ce moment, référents, campagnes, pays, langues, navigateurs, systèmes et écrans.
+- Événements, liens sortants, téléchargements et pages en erreur.
+- Plusieurs sites et sous-domaines, séparés ou additionnés.
+- Import depuis Umami, export en CSV.
+- Du PHP sans dépendance, avec SQLite ou PostgreSQL. Il fonctionne sur un hébergement mutualisé et se gère entièrement depuis le navigateur.
+
+## Installation
+
+Il faut PHP 8.3 ou plus avec `mbstring`, `zlib` et `pdo_sqlite` (SQLite 3.24 ou plus) ou `pdo_pgsql` (PostgreSQL 9.5 ou plus).
+
+1. Déposez le dossier du projet sur le serveur, hors de la racine web.
+2. Faites pointer le domaine sur le sous-dossier `public/`. Chez un hébergeur cPanel, cela se règle dans « Domaines ».
+3. Pour utiliser PostgreSQL, un autre fuseau horaire ou Cloudflare, copiez `config.example.php` vers `config.php` et adaptez-le. Sinon, passez cette étape : la base SQLite se crée dans `data/`.
+4. Ouvrez le site et créez votre accès. **Faites-le tout de suite** : la première personne qui ouvre la page devient l'administrateur.
+5. Dans « Admin », installez la base des pays. C'est inutile derrière Cloudflare avec `trust_cloudflare`.
+6. Pour la page « Vie privée », indiquez votre `contact` et votre hébergeur (`hosting`) dans `config.php`. Relisez aussi son texte (`templates/privacy.php`) : il suppose une tâche planifiée toutes les heures, et cite l'autorité belge de protection des données.
+
+La page de connexion est sur `/login`. Aucun lien public n'y mène.
+
+### Tâche planifiée
+
+Elle est facultative, mais conseillée : elle efface les données expirées à heure fixe, même sans visite, et tient à jour la base des pays. « Admin » affiche la ligne à copier chez votre hébergeur.
+
+### Mise à jour
+
+Remplacez les fichiers sans toucher à `data/` ni à `config.php`. Helium met la base à jour tout seul. Pensez à inclure `data/` ou votre base PostgreSQL dans vos sauvegardes.
+
+## Suivre un site
+
+Ajoutez son domaine dans Helium, puis collez la balise affichée dans toutes ses pages :
+
+```html
+<script defer src="https://stats.example.com/s.js"></script>
+```
+
+La balise est la même pour tous vos sites : chacun est reconnu à son domaine, avec ou sans `www`. Un domaine qui n'est pas déclaré est ignoré.
+
+Chaque sous-domaine s'ajoute à part, ou d'office si son domaine est coché dans « Sous-domaines oubliés ». Il est alors signalé sur l'accueil, à garder ou à supprimer. Au-delà de 20 en attente pour un domaine, les suivants sont ignorés.
+
+Les liens sortants, les téléchargements et les changements d'adresse sans rechargement sont suivis d'office. En option :
+
+- Événement : `helium('inscription')`
+- Page vue à déclarer soi-même : `helium()`
+- Visiteurs sans JavaScript :
+
+  ```html
+  <noscript><img src="https://stats.example.com/c" referrerpolicy="no-referrer-when-downgrade" alt=""></noscript>
+  ```
+
+### Si rien ne remonte
+
+Certains CMS et applications n'acceptent que les domaines autorisés par leur politique de sécurité (CSP). La console du navigateur indique alors que `s.js` est bloqué. Ajoutez votre domaine Helium à ces directives :
+
+```
+script-src https://stats.example.com;
+connect-src https://stats.example.com;
+```
+
+`script-src` permet de charger le script et `connect-src` d'envoyer les visites. Pour l'image destinée aux visiteurs sans JavaScript, ajoutez-le aussi à `img-src`.
+
+Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage « Extra CSP domains », dans les paramètres généraux de l'administration.
+
+## Comment ça marche
+
+1. **Le script** envoie l'adresse de la page, son titre, sa provenance, la langue et la largeur d'écran. Il retire d'abord de l'adresse les jetons, mots de passe et e-mails reconnaissables.
+2. **La collecte** vérifie que le site est déclaré et écarte les robots. Elle déduit le pays, le navigateur et le système, puis oublie l'adresse IP et le user-agent.
+3. **Le comptage** reconnaît un visiteur à une empreinte, calculée avec un sel effacé chaque nuit à minuit.
+4. **Les totaux** sont calculés par heure et par jour. Les statistiques lisent ces totaux, et restent donc rapides.
+5. **L'entretien** efface les visites détaillées après 30 jours. Seuls les totaux restent.
+
+À partir de deux sites, une page additionne leurs statistiques. Une personne qui visite deux sites y compte deux fois : Helium ne la reconnaît pas d'un site à l'autre.
+
+| Dossier | Contenu |
+| --- | --- |
+| `public/` | Seul dossier servi : point d'entrée, script de suivi, styles |
+| `src/` | Code de l'application |
+| `templates/` | Pages HTML |
+| `migrations/` | Schéma de la base, appliqué à la première visite puis à chaque mise à jour |
+| `data/` | Base SQLite |
+| `bin/helium` | Mêmes opérations en ligne de commande, facultatif |
+
+## Exporter
+
+En bas des statistiques d'un site, « Exporter » télécharge un CSV des totaux par jour : pages, liens, référents, pays,
+navigateurs… Séparateur `;`, encodage UTF-8. Un texte qui ressemble à une formule de tableur est précédé d'une apostrophe.
+
+## Importer depuis Umami
+
+Dans Umami, exporter les données d'un site, puis envoyer le zip depuis la page « Admin » de Helium.
+
+- Seules les visites du domaine principal de l'export sont reprises, pas celles de `localhost` ou d'autres domaines.
+- Seules les visites antérieures aux premières données du site dans Helium sont reprises. Rien n'est donc compté deux fois, même si le fichier est envoyé à nouveau. Pour recommencer, supprimer le site puis refaire l'import.
+- Les visiteurs sont recomptés selon la règle de Helium, jour par jour. Leur nombre dépasse donc celui d'Umami.
+- La ville, la région et les identifiants publicitaires ne sont pas repris.
+
+`public/.user.ini` autorise des fichiers de 64 Mo, si l'hébergeur en tient compte. Le format zip demande l'extension PHP `zip`.
+
+## Vie privée
+
+### Ce qui est enregistré
+
+Page, titre, code HTTP (sauf Safari, qui ne le donne pas), référent (domaine et chemin), source et campagne UTM, largeur d'écran,
+navigateur et système (version majeure), pays, langue, nom des événements, liens cliqués vers un autre site et
+fichiers téléchargés (domaine et chemin, sans paramètres).
+
+Paramètres (`?page=2`) et ancre (`#lieu=Liège`) compris, regroupés sous leur page. Le script retire avant l'envoi
+les jetons, mots de passe, e-mails et identifiants publicitaires reconnaissables, mais une recherche tapée par un
+visiteur peut rester. Une ancre sans `=` ni `/` désigne un endroit de la page : elle n'est pas enregistrée.
+
+La clé `collect` des réglages d'un site désactive chaque champ : `{"collect": {"language": false}}`.
+Champs possibles : `query` (paramètres), `hash` (ancre), `referrer`, `campaign`, `width`, `browser`, `system`, `country`, `language`.
+
+### Ce qui ne l'est jamais
+
+L'adresse IP et le user-agent servent en mémoire à calculer le pays, le navigateur, le système et le hash
+de session. Helium ne les écrit ni en base ni dans ses journaux. Aucun cookie ni stockage local n'est utilisé
+sur les sites suivis. Seul l'administrateur reçoit un cookie de session, pour rester connecté.
+
+Le serveur web, lui, écrit en général l'IP, le user-agent et l'adresse demandée, qui contient ici la page
+visitée, dans ses propres journaux d'accès : c'est à régler chez l'hébergeur.
+
+### Visiteurs uniques
+
+`sha256(sel du jour, IP, user-agent, site)` désigne une session, identifiée par un UUID aléatoire.
+Le hash n'est pas copié dans les hits.
+
+| Donnée | Durée de vie |
+| --- | --- |
+| Sel | Jusqu'à minuit (fuseau configuré), puis effacé |
+| Hash de session | 8 h après la dernière activité |
+| Hits | 30 jours par défaut |
+| Échecs de connexion au backend (adresse hachée avec le sel) | 15 minutes, jusqu'au prochain passage de l'entretien |
+| Totaux (par page, pays, navigateur…) | Sans limite : ils ne décrivent aucun visiteur |
+
+L'effacement se fait au fil des visites et à chaque consultation des statistiques. Si Helium ne reçoit
+plus aucune requête, il attend la suivante. La tâche cron facultative, à copier depuis « Admin », le garantit
+à heure fixe. Elle met aussi à jour la base des pays si elle est installée.
+Une fois le sel effacé, un hash ne peut plus être rapproché d'une IP, et un visiteur ne peut pas être
+suivi d'un jour à l'autre. Les sauvegardes de la base peuvent conserver un ancien sel : `salts` et
+`sessions` sont à en exclure.
+
+### Refus du visiteur
+
+Helium ne tient pas compte des signaux `DNT` et `Global Privacy Control` : il ne reconnaît personne d'un jour
+ou d'un site à l'autre, et ne partage aucune donnée. Un bloqueur de contenu suffit à ne pas être compté.
+
+## Développement
+
+```sh
+composer install
+vendor/bin/phpunit
+HELIUM_TEST_DSN='pgsql:host=127.0.0.1;dbname=helium_test' HELIUM_TEST_USER=… HELIUM_TEST_PASSWORD=… vendor/bin/phpunit
+php -S localhost:8000 -t public public/index.php
+```
+
+Pour changer le schéma, ajoutez un fichier numéroté dans `migrations/` sans modifier les précédents : chacun n'est appliqué qu'une fois.
+
+Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base désignée.
+
+### Le script
+
+`public/s.js` est servi tel quel, et doit rester sous 1,2 Ko compressé : ses explications sont donc ici.
+
+- `helium()` compte une page vue, `helium('nom')` un événement.
+- `clean` retire des paramètres et de l'ancre ce qui ne doit pas quitter le navigateur.
+- L'envoi se fait en GET, car des anti-robots d'hébergeurs bloquent les POST venus d'un autre site. `referrerPolicy: 'origin'` permet de reconnaître le site même si sa page masque son référent.
+- `status` est le code HTTP de la page, envoyé une seule fois par chargement. Une page d'erreur n'est comptée que si elle contient la balise.
+- `click` envoie les liens vers un autre site et les fichiers téléchargés, sans leurs paramètres (`e=2`). Le serveur distingue les deux. Dans un wiki, `Fichier:plan.pdf` est une page, pas un fichier.
+- `moved` suit les adresses modifiées sans recharger. `a` dit au serveur ce qui a changé : `q` pour le chemin ou les paramètres, `h` pour l'ancre. Il ignore la visite si le site n'enregistre pas cette partie. Une ancre retirée referme en général un panneau : ce n'est pas une nouvelle page.
+
+## Licence
+
+Helium est distribué sous licence [AGPL-3.0](LICENSE) ou ultérieure. Qui propose une version modifiée en ligne doit en donner le code à ses utilisateurs.

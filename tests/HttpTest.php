@@ -1,0 +1,302 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Helium\Tests;
+
+use Helium\App;
+use Helium\Config;
+use PHPUnit\Framework\TestCase;
+
+/** Parcours complet par le vrai point d'entrée, avec le serveur intégré de PHP. */
+final class HttpTest extends TestCase
+{
+    private const string AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+
+    private string $directory;
+    private string $address;
+    private App $app;
+    private string $cookie = '';
+
+    /** @var resource */
+    private $server;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/helium-' . bin2hex(random_bytes(6));
+        mkdir($this->directory);
+        $dsn = "sqlite:$this->directory/test.sqlite";
+        file_put_contents("$this->directory/config.php", '<?php return ' . var_export(['dsn' => $dsn], true) . ';');
+
+        $this->app = new App(new Config($dsn));
+
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $this->address = stream_socket_get_name($socket, false);
+        fclose($socket);
+        $public = dirname(__DIR__) . '/public';
+        $log = ['file', "$this->directory/server.log", 'a'];
+        $this->server = proc_open(
+            [PHP_BINARY, '-S', $this->address, '-t', $public, "$public/index.php"],
+            [1 => $log, 2 => $log],
+            $pipes,
+            null,
+            ['HELIUM_CONFIG' => "$this->directory/config.php"] + getenv(),
+        );
+        for ($i = 0; $i < 100 && !@stream_socket_client("tcp://$this->address"); $i++) {
+            usleep(50_000);
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        proc_terminate($this->server);
+        proc_close($this->server);
+        unset($this->app);
+        array_map(unlink(...), glob("$this->directory/*"));
+        rmdir($this->directory);
+    }
+
+    public function testBeaconAndPixel(): void
+    {
+        $this->addSite();
+        [$status, $headers, $body] = $this->request('POST', '/c', 'p=/beacon', ['Origin: https://example.org']);
+        self::assertSame([204, ''], [$status, $body]);
+        self::assertStringNotContainsStringIgnoringCase('Set-Cookie', $headers);
+
+        [$status, $headers, $body] = $this->request('GET', '/c', '', ['Referer: https://example.org/pixel']);
+        self::assertSame(200, $status);
+        self::assertStringContainsString('image/gif', $headers);
+        self::assertStringStartsWith('GIF89a', $body);
+
+        $paths = $this->app->db->run('SELECT path FROM paths ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertSame(['/beacon', '/pixel'], $paths);
+    }
+
+    public function testInvalidBytesAreHarmless(): void
+    {
+        $this->addSite();
+        self::assertSame(200, $this->request('GET', '/c?p=/', '', ["Origin: https://\xff.org"])[0]);
+        self::assertSame(200, $this->request('GET', '/c?p=/%ff%00', '', ['Origin: https://example.org'])[0]);
+    }
+
+    public function testRejectedHitGetsTheSameResponse(): void
+    {
+        $this->addSite();
+        self::assertSame(204, $this->request('POST', '/c', 'p=/', ['Origin: https://pirate.test'])[0]);
+        self::assertSame(0, $this->app->db->value('SELECT COUNT(*) FROM hits'));
+    }
+
+    public function testScriptIsServedAndStaysSmall(): void
+    {
+        [$status, , $body] = $this->request('GET', '/s.js');
+        self::assertSame(200, $status);
+        self::assertLessThan(1200, strlen(gzencode($body)));
+    }
+
+    public function testErrorsRevealNothing(): void
+    {
+        file_put_contents("$this->directory/test.sqlite", str_repeat('pas une base ', 100));
+        [$status, , $body] = $this->request('POST', '/c', 'p=/', ['Origin: https://example.org']);
+        self::assertSame([500, "Erreur interne\n"], [$status, $body]);
+    }
+
+    public function testUnwritableDataDirectoryIsExplained(): void
+    {
+        file_put_contents("$this->directory/config.php", "<?php return ['dsn' => 'sqlite:/inexistant/x'];");
+        [$status, , $body] = $this->request('GET', '/');
+        self::assertSame(500, $status);
+        self::assertStringContainsString('ne peut pas écrire', $body);
+    }
+
+    public function testDatabaseErrorIsExplainedWithoutSecrets(): void
+    {
+        $config = ['dsn' => 'pgsql:host=127.0.0.1;port=1;dbname=secrete', 'db_user' => 'secret', 'db_password' => 'secret'];
+        file_put_contents("$this->directory/config.php", '<?php return ' . var_export($config, true) . ';');
+        [$status, , $body] = $this->request('GET', '/');
+        self::assertSame(500, $status);
+        self::assertStringContainsString('le serveur est injoignable', $body);
+        self::assertStringNotContainsString('secret', $body);
+    }
+
+    /** Tout le parcours d'un nouvel utilisateur, sans ligne de commande. */
+    public function testInstallAddSiteAndReadStats(): void
+    {
+        self::assertSame('/install', $this->location($this->request('GET', '/')));
+        self::assertSame('/install', $this->location($this->request('GET', '/login')));
+
+        $install = ['email' => 'moi@example.org', 'password' => 'une phrase secrète'];
+        self::assertSame(422, $this->submit('/install', '/install', ['password' => 'court'] + $install)[0]);
+        self::assertSame('/', $this->location($this->submit('/install', '/install', $install)));
+        self::assertSame('/', $this->location($this->request('GET', '/install')));
+
+        $this->submit('/', '/sites', ['domain' => 'https://www.example.org/']);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('example.org est ajouté', $home);
+        self::assertStringContainsString("&lt;script defer src=&quot;http://$this->address/s.js&quot;&gt;", $home);
+
+        $this->request('POST', '/c', 'p=/article&t=<b>Titre</b>', ['Origin: https://example.org']);
+        [$status, $headers, $page] = $this->request('GET', '/site/example.org?period=today');
+        self::assertSame(200, $status);
+        self::assertStringContainsString("default-src 'none'", $headers);
+        self::assertStringContainsString('>/article</a>', $page);
+        self::assertStringNotContainsString('<b>Titre', $page);
+        self::assertStringContainsString('1 en ce moment', $page);
+        self::assertStringContainsString(
+            'href="https://example.org/article" target="_blank"',
+            $this->request('GET', '/site/example.org?path=1')[2],
+        );
+
+        self::assertStringContainsString('>example.org/article</a>', $this->request('GET', '/all?period=today')[2]);
+        [$status, $headers, $csv] = $this->request('GET', '/site/example.org/export?period=all');
+        self::assertSame(200, $status);
+        self::assertStringContainsString('attachment; filename="helium-example.org-tout.csv"', $headers);
+        self::assertStringContainsString(';Page;/article;1;1', $csv);
+
+        $home = $this->request('GET', '/')[2];
+        self::assertMatchesRegularExpression(
+            '~example\.org</a></th>\s*<td>1</td><td>1</td><td>1</td>~',
+            $home,
+            'en ce moment, visiteurs et pages vues du jour',
+        );
+
+        self::assertSame('/admin', $this->location($this->submit('/admin', '/sites/subdomains', ['sites' => ['1']])));
+        $admin = $this->request('GET', '/admin')[2];
+        self::assertStringContainsString('value="1" checked', $admin);
+        self::assertSame(1, preg_match('~/cron/\w{32}~', $admin, $cron));
+
+        self::assertSame('/', $this->location($this->submit('/', '/sites/delete', ['id' => '1', 'from' => 'home'])));
+        self::assertSame(404, $this->request('GET', '/site/example.org')[0]);
+
+        $this->submit('/', '/logout', []);
+        self::assertStringNotContainsString('Mes sites', $this->request('GET', '/')[2]);
+        self::assertSame('/', $this->location($this->request('GET', '/admin')));
+        self::assertSame(422, $this->submit('/login', '/login', ['password' => 'mauvais'] + $install)[0]);
+        self::assertSame('/', $this->location($this->submit('/login', '/login', $install)));
+
+        $this->cookie = '';
+        self::assertSame([200, "Entretien fait.\n"], array_values(array_diff_key($this->request('GET', $cron[0]), [1 => 0])));
+        self::assertSame(404, $this->request('GET', '/cron/faux')[0]);
+    }
+
+    public function testPublicPagesSetNoCookie(): void
+    {
+        self::assertSame('/install', $this->location($this->request('GET', '/')));
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        self::assertStringContainsString('Déconnexion', $this->request('GET', '/a-propos')[2]);
+        $this->cookie = '';
+        foreach (['/' => 'Helium</h1>', '/a-propos' => 'GoatCounter', '/vie-privee' => 'adresse IP'] as $path => $text) {
+            [$status, $headers, $body] = $this->request('GET', $path);
+            self::assertSame(200, $status, $path);
+            self::assertStringContainsString($text, $body);
+            self::assertStringNotContainsString('example.org', $body);
+            self::assertStringNotContainsString('/login', $body);
+            self::assertStringNotContainsStringIgnoringCase('Set-Cookie', $headers);
+        }
+    }
+
+    public function testPrivacyPageShowsConfiguredContactAndHosting(): void
+    {
+        $body = $this->request('GET', '/vie-privee')[2];
+        self::assertStringNotContainsString('mailto:', $body);
+        self::assertStringContainsString('responsable du site', $body);
+
+        file_put_contents("$this->directory/config.php", '<?php return ' . var_export([
+            'dsn' => $this->app->config->dsn,
+            'contact' => 'contact@example.org',
+            'hosting' => 'Chez <Exemple>.',
+        ], true) . ';');
+        $body = $this->request('GET', '/vie-privee')[2];
+        self::assertStringContainsString('mailto:contact@example.org', $body);
+        self::assertStringContainsString('Chez &lt;Exemple&gt;.', $body);
+        self::assertStringNotContainsString('responsable du site', $body);
+    }
+
+    public function testResponsesAreHardened(): void
+    {
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $this->cookie = '';
+        foreach (['/', '/login', '/inconnue', '/c'] as $path) {
+            self::assertStringContainsString('X-Content-Type-Options: nosniff', $this->request('GET', $path)[1], $path);
+        }
+        $headers = $this->request('GET', '/login', '', ['X-Forwarded-Proto: https'])[1];
+        self::assertMatchesRegularExpression('~Set-Cookie: __Host-helium=\w+; path=/; secure; HttpOnly; SameSite=Lax~i', $headers);
+    }
+
+    public function testForgedFormIsRefused(): void
+    {
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $this->request('POST', '/sites', 'domain=pirate.org&csrf=faux');
+        self::assertNull($this->app->sites->findByDomain('pirate.org'));
+    }
+
+    public function testBackendRequiresLogin(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $this->cookie = '';
+        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all'] as $path) {
+            self::assertSame('/', $this->location($this->request('GET', $path)));
+        }
+        foreach (['/sites', '/sites/delete', '/geoip', '/logout'] as $path) {
+            self::assertSame('/', $this->location($this->request('POST', $path, 'id=1')));
+        }
+        self::assertNotNull($this->app->sites->findByDomain('example.org'));
+    }
+
+    private function addSite(): void
+    {
+        $this->app->migrator()->migrate();
+        $this->app->sites->add('example.org');
+    }
+
+    /**
+     * Envoie un formulaire avec le jeton CSRF lu sur la page qui le contient.
+     *
+     * @param array<string, string|list<string>> $fields
+     * @return array{int, string, string}
+     */
+    private function submit(string $page, string $action, array $fields): array
+    {
+        preg_match('/name="csrf" value="(\w+)"/', $this->request('GET', $page)[2], $matches);
+
+        return $this->request('POST', $action, http_build_query($fields + ['csrf' => $matches[1]]));
+    }
+
+    /** @param array{int, string, string} $response */
+    private function location(array $response): string
+    {
+        self::assertSame(303, $response[0]);
+        preg_match('/^Location: (.*)$/m', $response[1], $matches);
+
+        return $matches[1];
+    }
+
+    /**
+     * @param list<string> $headers
+     * @return array{int, string, string} statut, en-têtes et corps
+     */
+    private function request(string $method, string $path, string $content = '', array $headers = []): array
+    {
+        $headers[] = 'User-Agent: ' . self::AGENT;
+        $headers[] = "Cookie: $this->cookie";
+        if ($content !== '') {
+            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+        }
+        $context = stream_context_create(['http' => [
+            'method' => $method, 'header' => $headers, 'content' => $content, 'ignore_errors' => true,
+            'follow_location' => 0,
+        ]]);
+        $stream = fopen("http://$this->address$path", 'r', false, $context);
+        $body = stream_get_contents($stream);
+        $responseHeaders = stream_get_meta_data($stream)['wrapper_data'];
+        foreach ($responseHeaders as $header) {
+            if (preg_match('/^Set-Cookie: (helium=[^;]+)/i', $header, $matches)) {
+                $this->cookie = $matches[1];
+            }
+        }
+        preg_match('/ (\d{3})/', $responseHeaders[0], $matches);
+
+        return [(int) $matches[1], implode("\n", $responseHeaders), $body];
+    }
+}

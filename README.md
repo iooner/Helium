@@ -2,13 +2,17 @@
 
 <h1 align="center">Helium</h1>
 
-<p align="center"><strong>Helium mesure la fréquentation de sites web, sans pister leurs visiteurs.</strong></p>
+<p align="center"><strong>Helium mesure la fréquentation des sites web, sans pister leurs visiteurs.</strong></p>
 
-Il répond à des questions simples : combien de visites, quelles pages, d'où viennent les gens. Il n'utilise aucun cookie sur les sites mesurés, ne suit personne d'un jour ou d'un site à l'autre, et ne revend rien.
+Il répond à des questions simples : combien de visites, quelles pages, d'où viennent les gens. Rien de plus que ce qu'il faut pour comprendre et améliorer un site.
 
-Son nom vient de l'hélium : un gaz léger et discret. Le script ajouté aux pages pèse à peine plus d'un kilo-octet.
+Helium n'utilise aucun cookie sur les sites mesurés, ne suit personne d'un jour ou d'un site à l'autre, et ne revend rien. Le détail est dans la section [Vie privée](#vie-privée).
 
-Helium est développé en Belgique par [iooner](https://iooner.io), d'abord pour ses propres sites. Il s'inspire d'[Umami](https://github.com/umami-software/umami) et de [GoatCounter](https://www.goatcounter.com).
+Le principe est de compter des visites, pas de pister ses visiteurs. Helium va à l'essentiel pour vous aider à améliorer un site : des statistiques utiles pour vous, la tranquillité pour ceux qui le visitent.
+
+Helium est développé en Belgique par [iooner](https://iooner.io/), d'abord pour ses propres sites. Il s'inspire d'[Umami](https://github.com/umami-software/umami) et de [GoatCounter](https://www.goatcounter.com/).
+
+GoatCounter est un super outil, et Helium partage sa vision de la vie privée. Mais c'est un programme qui doit tourner en permanence sur un serveur, ce qui le rend difficile à déployer sur un hébergement mutualisé classique. Helium est pensé pour ce cas : du PHP et une base de données, sans programme à laisser tourner.
 
 ## En bref
 

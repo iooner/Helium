@@ -45,7 +45,13 @@
     const address = element('span', 'address')
     address.title = row.site + row.path
     address.append(element('span', 'soft', row.site), element('strong', '', row.path.startsWith('/') ? row.path : ` ${row.path}`))
-    page.append(element('span', row.isCall ? 'dot call' : 'dot'), address)
+    page.append(element('span', row.isCall ? 'dot call' : 'dot'))
+    if (row.status >= 400) {
+      const code = element('span', 'status failed', row.status)
+      code.title = `Dernier code HTTP : ${row.status}`
+      page.append(code)
+    }
+    page.append(address)
     if (row.times > 1) page.append(element('b', '', `× ${row.times}`))
     const cell = element('td')
     cell.append(page)

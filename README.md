@@ -148,7 +148,7 @@ Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage «
 
 ## Cascade
 
-Le bouton en forme de cascade, à côté d'« Admin », montre les passages du jour en direct : page, pays, provenance et programme. Chaque site et chaque service se coche ou se décoche. Le choix est gardé dans le navigateur.
+Le bouton en forme de cascade, à côté d'« Admin », montre les passages du jour en direct : page, pays, provenance et programme. Une page en erreur porte son dernier code HTTP connu, comme 404. Chaque site et chaque service se coche ou se décoche. Le choix est gardé dans le navigateur.
 
 Ni adresse IP, ni identifiant de visiteur, et l'heure s'arrête à la minute. Les visites sont celles déjà enregistrées. Le détail des appels aux services n'est noté que pendant que la page est ouverte, puis effacé après 15 minutes, dès la requête suivante. Il n'est jamais dans les sauvegardes.
 

@@ -27,12 +27,20 @@ final class CascadeTest extends DatabaseTestCase
         self::assertSame(['achat', '/b', '/a'], array_column($rows, 'path'));
         self::assertSame(['Événement', '–', 'ami.be/x'], array_column($rows, 'from'));
         self::assertSame(
-            ['isCall' => false, 'site' => 'example.org', 'path' => '/a', 'time' => '12:00', 'country' => 'Inconnu', 'from' => 'ami.be/x', 'with' => 'Firefox'],
+            ['isCall' => false, 'site' => 'example.org', 'path' => '/a', 'status' => 0, 'time' => '12:00', 'country' => 'Inconnu', 'from' => 'ami.be/x', 'with' => 'Firefox'],
             array_diff_key($rows[2], ['key' => true]),
         );
         $json = json_encode($rows);
         self::assertStringNotContainsString($this->app->db->value('SELECT session_id FROM hits LIMIT 1'), $json);
         self::assertStringNotContainsString((string) self::NOON, $json);
+    }
+
+    public function testErrorCodeIsGiven(): void
+    {
+        $this->hit(['p' => '/perdue', 's' => '404']);
+        $this->hit(['p' => '/ok', 's' => '200'], self::NOON + 1);
+        $rows = $this->app->cascade()->rows(null, self::NOON + 5);
+        self::assertSame(['/ok' => 200, '/perdue' => 404], array_column($rows, 'status', 'path'));
     }
 
     public function testOnlyTheDayAndTheNewRowsAreGiven(): void

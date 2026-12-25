@@ -314,7 +314,7 @@ header [aria-current] { border-color: var(--accent); background: var(--accent); 
 .stream .soft { color: var(--muted); }
 .stream .page { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .stream .address { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.stream b { flex: none; }
+.stream :is(b, .status) { flex: none; }
 .cascade .empty { padding: 3rem 1rem; text-align: center; }
 .cascade .note { margin-top: 1rem; }
 @media (prefers-reduced-motion: reduce) { .direct::before { animation: none; } }

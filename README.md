@@ -146,6 +146,12 @@ Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage «
 | `data/` | Base SQLite |
 | `bin/helium` | Mêmes opérations en ligne de commande, facultatif |
 
+## Cascade
+
+Le bouton en forme de cascade, à côté d'« Admin », montre les passages du jour en direct : page, pays, provenance et programme. Chaque site et chaque service se coche ou se décoche. Le choix est gardé dans le navigateur.
+
+Ni adresse IP, ni identifiant de visiteur, et l'heure s'arrête à la minute. Les visites sont celles déjà enregistrées. Le détail des appels aux services n'est noté que pendant que la page est ouverte, puis effacé après 15 minutes, dès la requête suivante. Il n'est jamais dans les sauvegardes.
+
 ## Pages en erreur
 
 Le bouton « Ignorer les pages en erreur » retire de tous les chiffres affichés les adresses dont le dernier code HTTP est 400 ou plus. Rien n'est effacé : il suffit de l'éteindre pour les retrouver. Leur liste reste visible, et les exports restent complets.
@@ -216,6 +222,7 @@ L'appel d'un service n'a pas de session. Seuls sont gardés des totaux, par heur
 | Sel | Jusqu'à minuit (fuseau configuré), puis effacé |
 | Hash de session | 8 h après la dernière activité |
 | Hits | 30 jours par défaut |
+| Détail des appels, noté seulement pendant que la cascade est ouverte | 15 minutes, jusqu'à la requête suivante |
 | Échecs de connexion au backend (adresse hachée avec le sel) | 15 minutes, jusqu'au prochain passage de l'entretien |
 | Totaux (par page, pays, navigateur…) | Sans limite : ils ne décrivent aucun visiteur |
 

@@ -8,6 +8,7 @@ namespace Helium;
  * Appels signalés par un service : API, flux, script ou tâche planifiée, sans page HTML.
  *
  * Seuls des totaux sont gardés : par heure et par adresse, puis par jour pour le programme et le pays de l'appelant.
+ * Le détail d'un appel n'est noté que pendant que la cascade est ouverte, pour 15 minutes.
  * Son IP ne sert qu'à trouver le pays et n'est jamais enregistrée. Son user-agent complet n'est pas reçu.
  */
 final readonly class Calls
@@ -24,7 +25,7 @@ final readonly class Calls
         'FxiOS' => 'Firefox', 'CriOS' => 'Chrome', 'Version' => 'Safari',
     ];
 
-    public function __construct(private Database $db, private Sites $sites, private Settings $settings, private GeoIp $geoIp)
+    public function __construct(private Database $db, private Sites $sites, private Settings $settings, private GeoIp $geoIp, private Cascade $cascade)
     {
     }
 
@@ -61,7 +62,8 @@ final readonly class Calls
         $pathId = $references->path($site['id'], $path, '', PathKind::Call);
         $programId = $program !== '' && ($collects['browser'] ?? true) ? $this->program($references, $site['id'], $program) : null;
 
-        $this->db->transaction(function () use ($site, $pathId, $programId, $country, $now): void {
+        $isWatched = $this->cascade->isOpen($now);
+        $this->db->transaction(function () use ($site, $pathId, $programId, $country, $isWatched, $now): void {
             // Directement dans les totaux : une API très appelée ne remplit pas la table des visites.
             $this->db->run(
                 'INSERT INTO hit_counts (site_id, hour, path_id, total, uniques, page_uniques, entries, engaged) VALUES (?, ?, ?, 1, 0, 0, 0, 0)
@@ -73,6 +75,9 @@ final readonly class Calls
             }
             if ($country !== null) {
                 $this->count('location_stats', 'country', $site['id'], $pathId, $country, $now);
+            }
+            if ($isWatched) {
+                $this->cascade->add($site['id'], $pathId, $programId, $country, $now);
             }
             // À la minute : un service très appelé ne réécrit pas sa ligne à chaque fois.
             $minute = $now - $now % 60;

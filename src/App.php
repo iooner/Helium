@@ -77,7 +77,12 @@ final readonly class App
 
     public function calls(): Calls
     {
-        return new Calls($this->db, $this->sites, $this->settings, $this->geoIp);
+        return new Calls($this->db, $this->sites, $this->settings, $this->geoIp, $this->cascade());
+    }
+
+    public function cascade(): Cascade
+    {
+        return new Cascade($this->db, $this->settings);
     }
 
     public function backup(): Backup
@@ -91,6 +96,7 @@ final readonly class App
         $this->salts->purge($now);
         $this->sessions->purge($now);
         $this->loginGuard->purge($now);
+        $this->cascade()->purge($now);
         $this->aggregator()->run($now);
     }
 
@@ -130,11 +136,13 @@ final readonly class App
     /** Appel signalé par un service. Sa clé et l'IP de l'appelant sont dans des en-têtes : une adresse finit dans les journaux d'accès. */
     private function call(Request $request): Response
     {
+        $now = time();
+        $this->cascade()->purge($now);
         $isRecorded = $this->calls()->record(
             $request->text('site', 253),
             $request->header('x-helium-key'),
             $request->text('path', 1024),
-            time(),
+            $now,
             $request->text('program', 256),
             $request->text('country', 8),
             $request->header('x-helium-ip'),
@@ -150,6 +158,7 @@ final readonly class App
     {
         $now = time();
         $this->collector()->collect($request, $now);
+        $this->cascade()->purge($now);
         // Entretien au fil des visites : aucun cron n'est nécessaire.
         if ($this->aggregator()->lastRun() < $now - self::MAINTENANCE_INTERVAL) {
             $this->maintain($now);

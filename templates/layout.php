@@ -13,12 +13,14 @@ $asset = static fn (string $name): string => $e("$base/$name?v=" . filemtime(__D
     <link rel="stylesheet" href="<?= $asset('app.css') ?>">
     <script src="<?= $asset('theme.js') ?>"></script>
     <script defer src="<?= $asset('app.js') ?>"></script>
+    <?php if (isset($script)): ?><script defer src="<?= $asset($script) ?>"></script><?php endif ?>
 </head>
 <body>
 <header<?= $isLoggedIn ? '' : ' class="corner"' ?>>
     <?php if ($isLoggedIn): ?>
         <a class="brand logo" href="<?= $e($base) ?>/">Helium</a>
         <a class="button quiet" href="<?= $e($base) ?>/admin">Admin</a>
+        <a class="button quiet icon" href="<?= $e($base) ?>/cascade" title="Cascade" aria-label="Cascade"<?= isset($script) ? ' aria-current="page"' : '' ?>><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h8a6 6 0 0 1 6 6v5M2 9.5h6a2.5 2.5 0 0 1 2.5 2.5v3M3 20c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></svg></a>
     <?php endif ?>
     <fieldset id="theme" class="themes">
         <legend>Thème</legend>

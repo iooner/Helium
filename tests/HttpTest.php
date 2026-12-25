@@ -208,6 +208,25 @@ final class HttpTest extends TestCase
         self::assertStringContainsString('id="ranking"', $this->request('GET', '/')[2]);
     }
 
+    public function testCascadeShowsNewPassages(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        self::assertStringContainsString('cascade.js', $this->request('GET', '/cascade')[2]);
+        self::assertStringNotContainsString('cascade.js', $this->request('GET', '/')[2]);
+        [, $headers, $body] = $this->request('GET', '/cascade/rows?since=');
+        self::assertStringContainsString('application/json', $headers);
+        self::assertStringContainsString('no-store', $headers);
+        $first = json_decode($body, true);
+        self::assertSame([], $first['rows']);
+
+        $this->request('GET', '/c?p=/a', '', ['Origin: https://example.org']);
+        $this->request('GET', '/call?site=example.org&path=/v1', '', ['X-Helium-Key: ' . $this->app->calls()->key('example.org')]);
+        $rows = json_decode($this->request('GET', "/cascade/rows?since=$first[now]")[2], true)['rows'];
+        self::assertEqualsCanonicalizing(['/a', '/v1'], array_column($rows, 'path'));
+        self::assertSame(200, $this->request('GET', '/cascade/rows?since[]=x')[0]);
+    }
+
     public function testInvalidBytesAreHarmless(): void
     {
         $this->addSite();
@@ -466,7 +485,7 @@ final class HttpTest extends TestCase
         $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         $this->cookie = '';
-        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup', '/integration?site=example.org'] as $path) {
+        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup', '/integration?site=example.org', '/cascade', '/cascade/rows'] as $path) {
             self::assertSame('/', $this->location($this->request('GET', $path)));
         }
         foreach (['/sites', '/sites/delete', '/geoip', '/logout', '/account', '/restore', '/', '/all', '/site/example.org'] as $path) {

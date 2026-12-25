@@ -31,7 +31,7 @@ CREATE TABLE sites (
     created_at BIGINT NOT NULL
 );
 
--- Réglages internes de l'installation : cron_token, call_secret, geoip_edition, ignore_errors.
+-- Réglages internes de l'installation : cron_token, call_secret, geoip_edition, ignore_errors, cascade_until.
 CREATE TABLE settings (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL

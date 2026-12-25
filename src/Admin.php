@@ -46,6 +46,8 @@ final readonly class Admin
         $router->add(['POST'], '/sites/keep', $this->protect($this->keepSite(...)));
         $router->add(['POST'], '/sites/subdomains', $this->protect($this->adoptSubdomains(...)));
         $router->add(['POST'], '/account', $this->protect($this->updateAccount(...)));
+        $router->add(['GET'], '/cascade', $this->protect($this->cascade(...)));
+        $router->add(['GET'], '/cascade/rows', $this->protect($this->cascadeRows(...)));
         $router->add(['GET'], '/integration', $this->protect($this->integration(...)));
         $router->add(['GET'], '/backup', $this->protect($this->backup(...)));
         $router->add(['GET'], '/site/{code}/backup', $this->protect($this->backup(...)));
@@ -229,6 +231,37 @@ final readonly class Admin
             'pending' => $this->app->sites->pending(),
             'ignoresErrors' => $this->app->settings->ignoresErrors(),
             'url' => $request->origin . $request->basePath,
+        ]);
+    }
+
+    private function cascade(Request $request, Session $session): Response
+    {
+        $services = $this->app->sites->services(time());
+        $groups = ['Sites' => [], 'Services' => []];
+        foreach ($this->app->sites->all() as $site) {
+            $groups[isset($services[$site['id']]) ? 'Services' : 'Sites'][] = $site['domain'];
+        }
+
+        return $this->page($request, $session, 'cascade', [
+            'title' => 'Cascade',
+            'groups' => array_filter($groups),
+            'script' => 'cascade.js',
+        ]);
+    }
+
+    /** Derniers passages, demandés par la page toutes les 5 secondes. */
+    private function cascadeRows(Request $request): Response
+    {
+        $now = time();
+        $cascade = $this->app->cascade();
+        $cascade->keepOpen($now);
+        $cascade->purge($now);
+        $since = $request->text('since', 20);
+        $rows = $cascade->rows($since === '' ? null : (int) $since, $now);
+
+        return new Response(200, json_encode(['now' => $now, 'rows' => $rows], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), [
+            'Content-Type' => 'application/json; charset=utf-8',
+            'Cache-Control' => 'no-store',
         ]);
     }
 

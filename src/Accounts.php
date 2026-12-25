@@ -32,14 +32,8 @@ final readonly class Accounts
     /** Crée le premier utilisateur. Refusé dès qu'il en existe un. */
     public function install(string $email, string $password): int
     {
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            throw new \InvalidArgumentException('Adresse e-mail invalide.');
-        }
-        if (mb_strlen($password) < self::MIN_PASSWORD) {
-            throw new \InvalidArgumentException(
-                'Le mot de passe doit compter au moins ' . self::MIN_PASSWORD . ' caractères.',
-            );
-        }
+        self::checkEmail($email);
+        self::checkPassword($password);
         $hash = self::hash($password);
 
         return $this->db->transaction(function () use ($email, $hash): int {
@@ -72,13 +66,58 @@ final readonly class Accounts
         return password_verify($password, $user['password_hash']) ? $user['id'] : null;
     }
 
+    /**
+     * Change l'e-mail et, s'il n'est pas vide, le mot de passe.
+     *
+     * @throws \InvalidArgumentException si une valeur est refusée
+     */
+    public function update(int $userId, string $email, string $newPassword): void
+    {
+        self::checkEmail($email);
+        if ($newPassword !== '') {
+            self::checkPassword($newPassword);
+        }
+        $this->db->run(
+            'UPDATE users SET email = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?',
+            [strtolower($email), $newPassword === '' ? null : self::hash($newPassword), $userId],
+        );
+    }
+
+    public function email(int $userId): string
+    {
+        return $this->db->value('SELECT email FROM users WHERE id = ?', [$userId]);
+    }
+
+    /**
+     * Empreinte du mot de passe, gardée en session : le changer ferme donc toutes les autres.
+     *
+     * @return string|null null si l'utilisateur n'existe pas
+     */
+    public function sessionKey(int $userId): ?string
+    {
+        $hash = $this->db->value('SELECT password_hash FROM users WHERE id = ?', [$userId]);
+
+        return $hash === null ? null : hash('sha256', $hash);
+    }
+
+    private static function checkEmail(string $email): void
+    {
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new \InvalidArgumentException('Adresse e-mail invalide.');
+        }
+    }
+
+    private static function checkPassword(string $password): void
+    {
+        if (mb_strlen($password) < self::MIN_PASSWORD) {
+            throw new \InvalidArgumentException(
+                'Le mot de passe doit compter au moins ' . self::MIN_PASSWORD . ' caractères.',
+            );
+        }
+    }
+
     private static function hash(string $password): string
     {
         return password_hash($password, defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT);
-    }
-
-    public function exists(int $userId): bool
-    {
-        return $this->db->value('SELECT 1 FROM users WHERE id = ?', [$userId]) !== null;
     }
 }

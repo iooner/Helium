@@ -103,14 +103,14 @@ final readonly class Sites
     }
 
     /** @return list<array<string, mixed>> sites avec leurs pages vues et visiteurs depuis cet instant */
-    public function withCounts(int $since): array
+    public function withCounts(int $since, bool $ignoresErrors = false): array
     {
         return $this->db->run(
             'SELECT s.id, s.code, s.domain,
                     COALESCE(SUM(CASE WHEN p.is_event = 0 THEN c.total END), 0) AS views,
                     COALESCE(SUM(c.entries), 0) AS visitors
              FROM sites s
-             LEFT JOIN hit_counts c ON c.site_id = s.id AND c.hour >= ?
+             LEFT JOIN hit_counts c ON c.site_id = s.id AND c.hour >= ? ' . ($ignoresErrors ? Stats::exceptErrors('c.path_id') : '') . '
              LEFT JOIN paths p ON p.id = c.path_id
              GROUP BY s.id, s.code, s.domain ORDER BY s.domain',
             [$since],
@@ -118,11 +118,11 @@ final readonly class Sites
     }
 
     /** @return list<array{label: string, code: string, count: int}> visiteurs par site, du plus visité au moins visité */
-    public function visitors(Period $period): array
+    public function visitors(Period $period, bool $ignoresErrors = false): array
     {
         $rows = $this->db->run(
             'SELECT s.domain AS label, s.code, SUM(c.entries) AS count FROM hit_counts c JOIN sites s ON s.id = c.site_id
-             WHERE c.site_id IN (SELECT id FROM sites) AND c.hour >= ? AND c.hour <= ?
+             WHERE c.site_id IN (SELECT id FROM sites) AND c.hour >= ? AND c.hour <= ? ' . ($ignoresErrors ? Stats::exceptErrors('c.path_id') : '') . '
              GROUP BY s.domain, s.code ORDER BY count DESC, s.domain',
             [$period->from->getTimestamp(), $period->to->getTimestamp()],
         )->fetchAll();
@@ -164,6 +164,33 @@ final readonly class Sites
         });
 
         return $domain;
+    }
+
+    /**
+     * Recrée un site sauvegardé, sauf s'il existe. À appeler dans une transaction.
+     *
+     * @param array<string, mixed> $settings lus dans un fichier, donc vérifiés ici
+     * @return int|null identifiant du site, ou null si le domaine est invalide
+     */
+    public function restore(string $domain, array $settings, int $retentionDays, int $createdAt): ?int
+    {
+        if (!self::isValid($domain) || $domain !== strtolower($domain)) {
+            return null;
+        }
+        if ($this->findByDomain($domain) === null) {
+            $settings = array_filter([
+                'auto' => ($settings['auto'] ?? false) === true,
+                'subdomains' => ($settings['subdomains'] ?? false) === true,
+                'collect' => array_filter((array) ($settings['collect'] ?? []), is_bool(...)),
+                'ignored' => array_values(array_filter((array) ($settings['ignored'] ?? []), is_string(...))),
+            ]);
+            $this->db->run(
+                'INSERT INTO sites (account_id, code, domain, settings, retention_days, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                [Accounts::ensure($this->db), $domain, $domain, json_encode($settings), $retentionDays, $createdAt],
+            );
+        }
+
+        return $this->findByDomain($domain)['id'];
     }
 
     /** Supprime le site et toutes ses statistiques. Un sous-domaine supprimé ne sera plus ajouté d'office. */

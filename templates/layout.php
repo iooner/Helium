@@ -35,8 +35,12 @@ $asset = static fn (string $name): string => $e("$base/$name?v=" . filemtime(__D
 </header>
 <?= $content ?>
 <footer>
-    <a href="<?= $e($base) ?>/a-propos">À propos</a>
-    <a href="<?= $e($base) ?>/vie-privee">Vie privée</a>
+    <nav>
+        <a href="<?= $e($base) ?>/a-propos">À propos</a>
+        <a href="<?= $e($base) ?>/vie-privee">Vie privée</a>
+        <a href="https://github.com/iooner/Helium" rel="noopener">GitHub</a>
+    </nav>
+    <p lang="en">Crafted with <span role="img" aria-label="love">❤️</span> in <span role="img" aria-label="Belgium">🇧🇪</span> by <a href="https://iooner.io/" rel="noopener">iooner</a></p>
 </footer>
 </body>
 </html>

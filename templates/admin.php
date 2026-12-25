@@ -19,6 +19,35 @@
     <?php endif ?>
 
     <section>
+        <h2>Compte</h2>
+        <form class="account" method="post" action="<?= $e($base) ?>/account">
+            <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+            <label for="email">E-mail de connexion</label>
+            <input id="email" name="email" type="email" autocomplete="username" required maxlength="254" value="<?= $e($email) ?>">
+            <label for="password">Nouveau mot de passe</label>
+            <input id="password" name="password" type="password" autocomplete="new-password"
+                   minlength="<?= Helium\Accounts::MIN_PASSWORD ?>" aria-describedby="password-hint">
+            <small id="password-hint">Laissez vide pour le garder. <?= Helium\Accounts::MIN_PASSWORD ?> caractères au minimum. Le changer déconnecte vos autres appareils.</small>
+            <label for="current">Mot de passe actuel</label>
+            <input id="current" name="current" type="password" autocomplete="current-password" required>
+            <button>Enregistrer</button>
+        </form>
+    </section>
+
+    <section>
+        <h2>Sauvegarde</h2>
+        <p>Un seul fichier avec tous vos sites, leurs réglages et leurs totaux. Il ne contient ni votre compte, ni les visites détaillées.</p>
+        <a class="button quiet" href="<?= $e($base) ?>/backup">Télécharger la sauvegarde</a>
+        <form class="row restore" method="post" enctype="multipart/form-data" action="<?= $e($base) ?>/restore">
+            <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+            <label for="backup">Restaurer une sauvegarde</label>
+            <input id="backup" name="file" type="file" accept=".gz,.jsonl" required>
+            <button>Restaurer</button>
+        </form>
+        <small>Seuls les jours absents de Helium sont ajoutés, et les sites manquants recréés. Rien n’est effacé ni compté deux fois.</small>
+    </section>
+
+    <section>
         <h2>Importer depuis Umami</h2>
         <p>Choisissez l’export d’un site (.zip, ou son fichier website_event.csv). Le site est reconnu à son domaine, et ajouté s’il manque.</p>
         <form class="row" method="post" enctype="multipart/form-data" action="<?= $e($base) ?>/import">

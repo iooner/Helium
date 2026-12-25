@@ -15,6 +15,9 @@ use PDOStatement;
  */
 final class Database
 {
+    /** Les SQLite antérieurs à 3.32 limitent une requête à 999 paramètres. */
+    private const int MAX_PARAMETERS = 990;
+
     private function __construct(private readonly PDO $pdo, public readonly string $driver)
     {
     }
@@ -95,6 +98,33 @@ final class Database
         $value = $this->run($sql, $params)->fetchColumn();
 
         return $value === false ? null : $value;
+    }
+
+    /**
+     * Insère par lots.
+     *
+     * @param list<string> $columns
+     * @param iterable<list<scalar|null>> $rows
+     */
+    public function insert(string $table, array $columns, iterable $rows, string $suffix = ''): void
+    {
+        $size = intdiv(self::MAX_PARAMETERS, count($columns));
+        $marks = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
+        $sql = static fn (int $count): string => "INSERT INTO $table (" . implode(', ', $columns) . ') VALUES '
+            . implode(', ', array_fill(0, $count, $marks)) . " $suffix";
+        $full = $this->prepare($sql($size));
+
+        $batch = [];
+        foreach ($rows as $row) {
+            $batch[] = $row;
+            if (count($batch) === $size) {
+                $full->execute(array_merge(...$batch));
+                $batch = [];
+            }
+        }
+        if ($batch !== []) {
+            $this->run($sql(count($batch)), array_merge(...$batch));
+        }
     }
 
     /**

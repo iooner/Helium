@@ -24,6 +24,17 @@ final readonly class Settings
         );
     }
 
+    /** Vrai si les pages en erreur ne comptent pas dans les statistiques affichées. */
+    public function ignoresErrors(): bool
+    {
+        return $this->get('ignore_errors') === '1';
+    }
+
+    public function ignoreErrors(bool $isOn): void
+    {
+        $this->set('ignore_errors', $isOn ? '1' : '0');
+    }
+
     /** Jeton secret de l'adresse cron, créé à la première lecture. */
     public function cronToken(): string
     {

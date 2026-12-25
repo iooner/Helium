@@ -36,11 +36,19 @@ final readonly class Admin
         $router->add(['GET'], '/admin', $this->protect($this->admin(...)));
         $router->add(['GET'], '/site/{code}', $this->protect($this->site(...)));
         $router->add(['GET'], '/all', $this->protect($this->allSites(...)));
+        // Envoyé par la page des statistiques à sa propre adresse, pour y revenir.
+        foreach (['/', '/all', '/site/{code}'] as $path) {
+            $router->add(['POST'], $path, $this->protect($this->ignoreErrors(...)));
+        }
         $router->add(['GET'], '/site/{code}/export', $this->protect($this->export(...)));
         $router->add(['POST'], '/sites', $this->protect($this->addSite(...)));
         $router->add(['POST'], '/sites/delete', $this->protect($this->deleteSite(...)));
         $router->add(['POST'], '/sites/keep', $this->protect($this->keepSite(...)));
         $router->add(['POST'], '/sites/subdomains', $this->protect($this->adoptSubdomains(...)));
+        $router->add(['POST'], '/account', $this->protect($this->updateAccount(...)));
+        $router->add(['GET'], '/backup', $this->protect($this->backup(...)));
+        $router->add(['GET'], '/site/{code}/backup', $this->protect($this->backup(...)));
+        $router->add(['POST'], '/restore', $this->protect($this->restore(...)));
         $router->add(['POST'], '/import', $this->protect($this->importUmami(...)));
         $router->add(['POST'], '/geoip', $this->protect($this->updateGeoIp(...)));
     }
@@ -57,7 +65,7 @@ final readonly class Admin
                 return Response::redirect($request->basePath . '/install');
             }
             $session = new Session($request);
-            if ($session->userId() === null || !$this->accounts->exists($session->userId())) {
+            if (!$this->isCurrent($session)) {
                 // L'accueil public, et non /login : l'adresse de connexion n'est montrée nulle part.
                 return Response::redirect($request->basePath . '/');
             }
@@ -120,9 +128,13 @@ final readonly class Admin
         if (!Session::hasCookie($request)) {
             return false;
         }
-        $user = (new Session($request))->userId();
 
-        return $user !== null && $this->accounts->exists($user);
+        return $this->isCurrent(new Session($request));
+    }
+
+    private function isCurrent(Session $session): bool
+    {
+        return $session->userId() !== null && $session->isCurrent($this->accounts->sessionKey($session->userId()));
     }
 
     private function install(Request $request): Response
@@ -140,15 +152,23 @@ final readonly class Admin
             return Response::redirect($request->basePath . '/install');
         }
 
-        return $this->credentials($request, 'login', function (string $email, string $password) use ($request): int {
-            $source = [$this->app->clientIp($request), $request->ip, time()];
-            $this->app->loginGuard->attempt(...$source);
-            $user = $this->accounts->authenticate($email, $password)
-                ?? throw new \InvalidArgumentException('E-mail ou mot de passe incorrect.');
-            $this->app->loginGuard->succeed(...$source);
+        return $this->credentials($request, 'login', fn (string $email, string $password): int
+            => $this->authenticate($request, $email, $password, 'E-mail ou mot de passe incorrect.'));
+    }
 
-            return $user;
-        });
+    /**
+     * Vérifie un mot de passe, en limitant les essais.
+     *
+     * @return int identifiant de l'utilisateur
+     */
+    private function authenticate(Request $request, string $email, string $password, string $error): int
+    {
+        $source = [$this->app->clientIp($request), $request->ip, time()];
+        $this->app->loginGuard->attempt(...$source);
+        $user = $this->accounts->authenticate($email, $password) ?? throw new \InvalidArgumentException($error);
+        $this->app->loginGuard->succeed(...$source);
+
+        return $user;
     }
 
     /** @param callable(string, string): int $identify */
@@ -162,9 +182,9 @@ final readonly class Admin
                 if ($session->isForged($request)) {
                     throw new \InvalidArgumentException('Formulaire expiré. Réessayez.');
                 }
-                // Lu tel quel : un mot de passe ne doit pas être nettoyé.
-                $password = $request->params['password'] ?? '';
-                $session->logIn($identify($email, is_string($password) ? $password : ''));
+                $password = self::password($request, 'password');
+                $user = $identify($email, $password);
+                $session->logIn($user, $this->accounts->sessionKey($user));
 
                 return Response::redirect($request->basePath . '/');
             } catch (\InvalidArgumentException $e) {
@@ -173,6 +193,14 @@ final readonly class Admin
         }
 
         return $this->page($request, $session, $template, ['email' => $email, 'error' => $error], $error ? 422 : 200);
+    }
+
+    /** Lu tel quel : un mot de passe ne doit pas être nettoyé. */
+    private static function password(Request $request, string $name): string
+    {
+        $password = $request->params[$name] ?? '';
+
+        return is_string($password) ? $password : '';
     }
 
     private function logout(Request $request, Session $session): Response
@@ -191,11 +219,12 @@ final readonly class Admin
             'visitors' => (int) $site['visitors'],
             'views' => (int) $site['views'],
             'active' => $active[$site['id']] ?? 0,
-        ] + $site, $this->app->sites->withCounts(strtotime('today', $now)));
+        ] + $site, $this->app->sites->withCounts(strtotime('today', $now), $this->app->settings->ignoresErrors()));
 
         return $this->page($request, $session, 'home', [
             'sites' => $sites,
             'pending' => $this->app->sites->pending(),
+            'ignoresErrors' => $this->app->settings->ignoresErrors(),
             'script' => sprintf('<script defer src="%s/s.js"></script>', $request->origin . $request->basePath),
         ]);
     }
@@ -204,6 +233,7 @@ final readonly class Admin
     {
         return $this->page($request, $session, 'admin', [
             'title' => 'Admin',
+            'email' => $this->accounts->email($session->userId()),
             'sites' => $this->app->sites->all(),
             'roots' => $this->app->sites->roots(),
             'hasGeoIp' => $this->app->geoIp->isInstalled(),
@@ -226,13 +256,15 @@ final readonly class Admin
         $this->app->maintain($now);
 
         $period = Period::fromKey($request->text('period', 5), $now);
-        $stats = new Stats($this->app->db, $site['id'], $period, (int) $request->text('path', 20) ?: null);
+        $ignoresErrors = $this->app->settings->ignoresErrors();
+        $stats = new Stats($this->app->db, $site['id'], $period, (int) $request->text('path', 20) ?: null, $ignoresErrors);
 
         return $this->page($request, $session, 'site', [
             'title' => $site['domain'],
             'site' => $site,
             'period' => $period,
             'stats' => $stats,
+            'ignoresErrors' => $ignoresErrors,
             'active' => $this->app->sessions->active($now - self::ACTIVE)[$site['id']] ?? 0,
         ]);
     }
@@ -243,15 +275,29 @@ final readonly class Admin
         $now = time();
         $this->app->maintain($now);
         $period = Period::fromKey($request->text('period', 5), $now);
+        $ignoresErrors = $this->app->settings->ignoresErrors();
 
         return $this->page($request, $session, 'site', [
             'title' => 'Tous les sites',
             'site' => null,
-            'sites' => $this->app->sites->visitors($period),
+            'sites' => $this->app->sites->visitors($period, $ignoresErrors),
             'period' => $period,
-            'stats' => new Stats($this->app->db, null, $period),
+            'stats' => new Stats($this->app->db, null, $period, ignoresErrors: $ignoresErrors),
+            'ignoresErrors' => $ignoresErrors,
             'active' => array_sum($this->app->sessions->active($now - self::ACTIVE)),
         ]);
+    }
+
+    /** Bascule le réglage, puis revient à la page d'où il est envoyé. */
+    private function ignoreErrors(Request $request, Session $session, string ...$params): Response
+    {
+        $this->app->settings->ignoreErrors($request->text('ignore_errors', 1) === '1');
+        $query = http_build_query(array_filter([
+            'period' => $request->text('period', 5),
+            'path' => $request->text('path', 20),
+        ]));
+
+        return Response::redirect($request->basePath . $request->path . ($query === '' ? '' : "?$query"));
     }
 
     private function export(Request $request, Session $session, string $code): Response
@@ -270,6 +316,54 @@ final readonly class Admin
             'Content-Disposition' => sprintf('attachment; filename="helium-%s-%s.csv"', $site['domain'], $period->key ?? 'tout'),
             'Cache-Control' => 'no-store',
         ]);
+    }
+
+    /** Sauvegarde d'un site, ou de tous. */
+    private function backup(Request $request, Session $session, ?string $code = null): Response
+    {
+        $site = $code === null ? null : $this->app->sites->findByCode($code);
+        if ($code !== null && $site === null) {
+            return Response::text(404, 'Site introuvable');
+        }
+        $now = time();
+        set_time_limit(600);
+        $this->app->maintain($now);
+
+        return new Response(200, $this->app->backup()->create($site['id'] ?? null, $now), [
+            'Content-Type' => 'application/gzip',
+            'Content-Disposition' => sprintf('attachment; filename="helium-%s-%s.jsonl.gz"', $site['domain'] ?? 'sauvegarde', date('Y-m-d', $now)),
+            'Cache-Control' => 'no-store',
+        ]);
+    }
+
+    private function restore(Request $request, Session $session): Response
+    {
+        return $this->upload($request, $session, function (string $file, int $now): string {
+            // Les visites déjà reçues doivent être comptées, pour que leurs jours soient laissés tels quels.
+            $this->app->maintain($now);
+
+            return $this->app->backup()->restore($file, $now);
+        });
+    }
+
+    private function updateAccount(Request $request, Session $session): Response
+    {
+        $user = $session->userId();
+        try {
+            // Une session volée ne permet pas de changer le compte, ni de deviner le mot de passe.
+            $this->authenticate(
+                $request,
+                $this->accounts->email($user),
+                self::password($request, 'current'),
+                'Mot de passe actuel incorrect. Rien n’a été changé.',
+            );
+            $this->accounts->update($user, $request->text('email', 254), self::password($request, 'password'));
+        } catch (\InvalidArgumentException $e) {
+            return $this->back($request, $session, $e->getMessage(), true);
+        }
+        $session->logIn($user, $this->accounts->sessionKey($user));
+
+        return $this->back($request, $session, 'Compte mis à jour.');
     }
 
     private function addSite(Request $request, Session $session): Response
@@ -309,6 +403,17 @@ final readonly class Admin
 
     private function importUmami(Request $request, Session $session): Response
     {
+        return $this->upload($request, $session, function (string $file, int $now): string {
+            $result = $this->app->umami()->import($file, $now);
+            $this->app->maintain($now);
+
+            return $result;
+        });
+    }
+
+    /** @param callable(string, int): string $import reçoit le fichier et l'heure, renvoie le compte rendu */
+    private function upload(Request $request, Session $session, callable $import): Response
+    {
         $file = $request->file('file');
         if ($file === null) {
             return $this->back($request, $session, self::tooLarge(), true);
@@ -317,13 +422,10 @@ final readonly class Admin
         ignore_user_abort(true);
         set_time_limit(600);
         try {
-            $result = $this->app->umami()->import($file, time());
+            return $this->back($request, $session, $import($file, time()));
         } catch (\InvalidArgumentException $e) {
             return $this->back($request, $session, $e->getMessage(), true);
         }
-        $this->app->maintain(time());
-
-        return $this->back($request, $session, $result);
     }
 
     private static function tooLarge(): string

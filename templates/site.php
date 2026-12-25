@@ -35,9 +35,8 @@ if (!$filter) {
         'Événements' => $stats->events(),
     ];
     // Moyennes par visite : elles n'ont de sens que pour tout le site.
-    $ratio = static fn (array $totals): ?float => $totals['visitors'] > 0 ? $totals['views'] / $totals['visitors'] : null;
     $averages = [
-        'Pages par visite' => [$ratio($totals), $ratio($previous), ''],
+        'Pages par visite' => [$stats->pagesPerVisit(), $stats->pagesPerVisit(previous: true), ''],
         'Taux de rebond' => [$stats->bounceRate(), $stats->bounceRate(previous: true), "\u{A0}%"],
     ];
 } elseif (!$filter['is_event'] && $filter['base_id'] === null) {
@@ -66,6 +65,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
             <a href="<?= $url(['period' => $key] + ($pathId ? ['path' => $pathId] : [])) ?>"<?= $key === $period->key ? ' aria-current="true"' : '' ?>><?= $e($label) ?></a>
         <?php endforeach ?>
     </nav>
+    <?php require __DIR__ . '/errors.php' ?>
 
     <?php if ($filter): ?>
         <div class="filter">
@@ -175,8 +175,10 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
     <?php if ($site !== null): ?>
     <p class="export">
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . "/export?period=$period->key") ?>">Exporter cette période (CSV)</a>
-        <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/export?period=all') ?>">Exporter tout l’historique</a>
+        <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/export?period=all') ?>">Exporter tout l’historique (CSV)</a>
+        <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/backup') ?>">Sauvegarder ce site</a>
     </p>
     <?php endif ?>
+    <?php if ($ignoresErrors): ?><p class="note">Les pages en erreur ne sont pas comptées, sauf dans leur propre liste. Un visiteur arrivé sur l’une d’elles ne l’est donc pas non plus, même s’il a ensuite vu une autre page. Les pages par visite et le taux de rebond portent, eux, sur toutes les pages.</p><?php endif ?>
     <p class="note">Le taux de rebond est la part des visiteurs qui n’ont vu qu’une page. Un visiteur qui revient un autre jour, ou après 8 h sans activité, est compté à nouveau : Helium ne le reconnaît pas, c’est voulu.<?= $site === null ? ' Pour la même raison, une personne qui visite deux de vos sites compte deux fois.' : '' ?></p>
 </main>

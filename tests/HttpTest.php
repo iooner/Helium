@@ -225,6 +225,101 @@ final class HttpTest extends TestCase
         self::assertMatchesRegularExpression('~Set-Cookie: __Host-helium=\w+; path=/; secure; HttpOnly; SameSite=Lax~i', $headers);
     }
 
+    public function testAccountCanBeChanged(): void
+    {
+        $old = ['email' => 'moi@example.org', 'password' => 'une phrase secrète'];
+        $this->submit('/install', '/install', $old);
+        $mine = $this->cookie;
+        $this->cookie = '';
+        $this->submit('/login', '/login', $old);
+        $other = $this->cookie;
+
+        $this->cookie = $mine;
+        $new = ['email' => 'Nouveau@example.org', 'password' => 'une autre phrase', 'current' => 'une phrase secrète'];
+        foreach ([
+            'incorrect' => ['current' => 'faux'] + $new,
+            'e-mail invalide' => ['email' => 'rien'] + $new,
+            '12 caractères' => ['password' => 'court'] + $new,
+        ] as $message => $fields) {
+            $this->submit('/admin', '/account', $fields);
+            self::assertStringContainsString($message, $this->request('GET', '/admin')[2]);
+        }
+        $this->request('POST', '/account', http_build_query($new + ['csrf' => 'faux']));
+        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin')[2]);
+
+        $this->submit('/admin', '/account', $new);
+        self::assertNotSame($mine, $this->cookie, 'la session change de numéro');
+        $page = $this->request('GET', '/admin')[2];
+        self::assertStringContainsString('Compte mis à jour.', $page);
+        self::assertStringContainsString('value="nouveau@example.org"', $page);
+        // Sans nouveau mot de passe, seul l'e-mail change et les sessions restent ouvertes.
+        $mine = $this->cookie;
+        $this->submit('/admin', '/account', ['email' => 'encore@example.org', 'password' => '', 'current' => 'une autre phrase']);
+
+        $this->cookie = $other;
+        self::assertSame('/', $this->location($this->request('GET', '/admin')), "l'autre session est fermée");
+        $this->cookie = '';
+        self::assertSame(422, $this->submit('/login', '/login', $old)[0]);
+        self::assertSame(422, $this->submit('/login', '/login', ['email' => 'encore@example.org', 'password' => 'une phrase secrète'])[0]);
+        self::assertSame(303, $this->submit('/login', '/login', ['email' => 'encore@example.org', 'password' => 'une autre phrase'])[0]);
+    }
+
+    public function testCurrentPasswordCannotBeGuessed(): void
+    {
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        for ($i = 0; $i < 11; $i++) {
+            $this->submit('/admin', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => "essai $i"]);
+        }
+        $this->submit('/admin', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => 'une phrase secrète']);
+        self::assertStringContainsString('Trop d’essais', $this->request('GET', '/admin')[2]);
+        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin')[2]);
+    }
+
+    public function testRefusedValuesAreNotFailedAttempts(): void
+    {
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        for ($i = 0; $i < 11; $i++) {
+            $this->submit('/admin', '/account', ['email' => 'rien', 'password' => '', 'current' => 'une phrase secrète']);
+        }
+        self::assertStringContainsString('Adresse e-mail invalide.', $this->request('GET', '/admin')[2]);
+        self::assertSame(0, $this->app->db->value('SELECT COUNT(*) FROM login_failures'));
+    }
+
+    public function testErrorsSwitchComesBackToTheSamePage(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $this->request('POST', '/', 'ignore_errors=1&csrf=faux');
+        self::assertFalse($this->app->settings->ignoresErrors());
+        $page = '/site/example.org?period=30d&path=4';
+        self::assertSame($page, $this->location($this->submit($page, $page, ['ignore_errors' => '1'])));
+        self::assertTrue($this->app->settings->ignoresErrors());
+        foreach (['/', '/all', '/site/example.org'] as $path) {
+            self::assertStringContainsString('aria-checked="true"', $this->request('GET', $path)[2]);
+        }
+        self::assertSame('/', $this->location($this->submit('/', '/', ['ignore_errors' => '0'])));
+        self::assertFalse($this->app->settings->ignoresErrors());
+    }
+
+    public function testBackupIsDownloadedAndRead(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        [$status, $headers, $body] = $this->request('GET', '/backup');
+        self::assertSame(200, $status);
+        self::assertMatchesRegularExpression('/filename="helium-sauvegarde-[\d-]+\.jsonl\.gz"/', $headers);
+        $this->app->db->run('DELETE FROM sites');
+
+        preg_match('/name="csrf" value="(\w+)"/', $this->request('GET', '/admin')[2], $matches);
+        foreach (['rien' => 'est pas une sauvegarde', $body => 'Sites : 1.'] as $content => $message) {
+            $form = "--limite\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n$matches[1]\r\n--limite\r\n"
+                . "Content-Disposition: form-data; name=\"file\"; filename=\"x.gz\"\r\n\r\n$content\r\n--limite--\r\n";
+            $this->request('POST', '/restore', $form, ['Content-Type: multipart/form-data; boundary=limite']);
+            self::assertStringContainsString($message, $this->request('GET', '/admin')[2]);
+        }
+        self::assertNotNull($this->app->sites->findByDomain('example.org'));
+    }
+
     public function testForgedFormIsRefused(): void
     {
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
@@ -237,10 +332,10 @@ final class HttpTest extends TestCase
         $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         $this->cookie = '';
-        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all'] as $path) {
+        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup'] as $path) {
             self::assertSame('/', $this->location($this->request('GET', $path)));
         }
-        foreach (['/sites', '/sites/delete', '/geoip', '/logout'] as $path) {
+        foreach (['/sites', '/sites/delete', '/geoip', '/logout', '/account', '/restore', '/', '/all', '/site/example.org'] as $path) {
             self::assertSame('/', $this->location($this->request('POST', $path, 'id=1')));
         }
         self::assertNotNull($this->app->sites->findByDomain('example.org'));
@@ -282,7 +377,7 @@ final class HttpTest extends TestCase
     {
         $headers[] = 'User-Agent: ' . self::AGENT;
         $headers[] = "Cookie: $this->cookie";
-        if ($content !== '') {
+        if ($content !== '' && !str_contains(implode($headers), 'multipart/')) {
             $headers[] = 'Content-Type: application/x-www-form-urlencoded';
         }
         $context = stream_context_create(['http' => [

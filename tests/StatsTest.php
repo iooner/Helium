@@ -106,6 +106,56 @@ final class StatsTest extends DatabaseTestCase
         self::assertNull($this->stats('today')->bounceRate());
     }
 
+    public function testErrorsCanBeIgnored(): void
+    {
+        $this->hit('/a', ['s' => '200']);
+        $this->hit('/b', ['s' => '200']);
+        $this->hit('/perdue', ['s' => '404', 'r' => 'https://ami.be/'], self::CHROME);
+        $this->hit('/a', ['q' => 'x=1', 's' => '500']);
+        $this->app->maintain(self::NOON);
+
+        $period = Period::fromKey('today', self::NOON);
+        self::assertSame(['views' => 4, 'visitors' => 2], $this->stats('today')->totals());
+        foreach ([$this->siteId, null] as $siteId) {
+            $stats = new Stats($this->app->db, $siteId, $period, ignoresErrors: true);
+            self::assertSame(['views' => 2, 'visitors' => 1], $stats->totals());
+            self::assertSame(2, array_sum(array_column($stats->series(), 'views')));
+            self::assertSame(['/a' => 1, '/b' => 1], array_column($stats->pages(), 'count', 'label'));
+            self::assertSame([], $stats->variants(array_column($stats->pages(), 'id')));
+            self::assertSame(['Firefox' => 1], $this->sorted($stats, 'browsers'));
+            self::assertSame(['Accès direct' => 1], $this->sorted($stats, 'refs'));
+            self::assertCount(2, $stats->errors(), 'la liste des erreurs reste complète');
+        }
+        self::assertSame([1], array_column($this->app->sites->visitors($period, true), 'count'));
+        $this->app->sites->add('vide.be');
+        self::assertSame(
+            ['example.org' => [2, 1], 'vide.be' => [0, 0]],
+            array_map(
+                static fn (array $site): array => [(int) $site['views'], (int) $site['visitors']],
+                array_column($this->app->sites->withCounts($period->from->getTimestamp(), true), null, 'domain'),
+            ),
+        );
+
+        $id = $this->app->db->value("SELECT id FROM paths WHERE path = '/perdue'");
+        $stats = new Stats($this->app->db, $this->siteId, $period, $id, true);
+        self::assertSame(['views' => 1, 'visitors' => 1], $stats->totals(), 'la page consultée garde ses chiffres');
+    }
+
+    public function testAveragesCoverAllPagesEvenWhenErrorsAreIgnored(): void
+    {
+        // Un visiteur ne voit qu'une page, l'autre arrive sur une erreur puis en voit une bonne.
+        $this->hit('/a', ['s' => '200']);
+        $this->hit('/perdue', ['s' => '404'], self::CHROME);
+        $this->hit('/a', ['s' => '200'], self::CHROME);
+        $this->app->maintain(self::NOON);
+        foreach ([false, true] as $ignoresErrors) {
+            $stats = new Stats($this->app->db, $this->siteId, Period::fromKey('today', self::NOON), null, $ignoresErrors);
+            self::assertSame(50.0, (float) $stats->bounceRate());
+            self::assertSame(1.5, (float) $stats->pagesPerVisit());
+            self::assertNull($stats->pagesPerVisit(previous: true));
+        }
+    }
+
     public function testAllSitesAreAdded(): void
     {
         $this->app->sites->add('autre.be');

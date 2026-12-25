@@ -42,9 +42,6 @@ final readonly class UmamiImport
 
     private const array SYSTEMS = ['Mac OS' => 'macOS', 'Android OS' => 'Android', 'Chrome OS' => 'ChromeOS'];
 
-    /** Les SQLite antérieurs à 3.32 limitent une requête à 999 paramètres. */
-    private const int MAX_PARAMETERS = 990;
-
     private const int PAGE = 2000;
 
     public function __construct(private Database $db, private Sites $sites, private References $references)
@@ -61,7 +58,7 @@ final readonly class UmamiImport
              browser TEXT, os TEXT, country TEXT, language TEXT)',
         );
         try {
-            $this->insert('umami', self::STAGING, $this->read($file, $now), 'ON CONFLICT (event_id) DO NOTHING');
+            $this->db->insert('umami', self::STAGING, $this->read($file, $now), 'ON CONFLICT (event_id) DO NOTHING');
             $this->db->exec('CREATE INDEX umami_order ON umami (host, session, at, event_id)');
             $this->db->exec('ANALYZE umami');
 
@@ -80,7 +77,7 @@ final readonly class UmamiImport
         $imported = $this->db->transaction(function () use ($site, $domain): int {
             $first = $this->firstHit($site['id']);
             $before = $this->db->value('SELECT COALESCE(MAX(id), 0) FROM hits');
-            $this->insert('hits', self::HITS, $this->hits($site['id'], $domain, $first));
+            $this->db->insert('hits', self::HITS, $this->hits($site['id'], $domain, $first));
 
             return $this->db->value('SELECT COUNT(*) FROM hits WHERE id > ? AND site_id = ?', [$before, $site['id']]);
         });
@@ -203,33 +200,6 @@ final readonly class UmamiImport
         $handle = @fopen($isZip ? "zip://$file#" . self::FILE : $file, 'r');
 
         return $handle ?: throw new \InvalidArgumentException('Ce fichier ne contient pas ' . self::FILE . '.');
-    }
-
-    /**
-     * Insère par lots.
-     *
-     * @param list<string> $columns
-     * @param iterable<list<scalar|null>> $rows
-     */
-    private function insert(string $table, array $columns, iterable $rows, string $suffix = ''): void
-    {
-        $size = intdiv(self::MAX_PARAMETERS, count($columns));
-        $marks = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
-        $sql = static fn (int $count): string => "INSERT INTO $table (" . implode(', ', $columns) . ') VALUES '
-            . implode(', ', array_fill(0, $count, $marks)) . " $suffix";
-        $full = $this->db->prepare($sql($size));
-
-        $batch = [];
-        foreach ($rows as $row) {
-            $batch[] = $row;
-            if (count($batch) === $size) {
-                $full->execute(array_merge(...$batch));
-                $batch = [];
-            }
-        }
-        if ($batch !== []) {
-            $this->db->run($sql(count($batch)), array_merge(...$batch));
-        }
     }
 
     /** @return array{string, string}|null */

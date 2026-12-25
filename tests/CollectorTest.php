@@ -78,6 +78,18 @@ final class CollectorTest extends DatabaseTestCase
         self::assertSame(200, $status());
     }
 
+    public function testRepeatedWwwIsNotASubdomain(): void
+    {
+        $this->app->sites->adoptSubdomains([$this->app->sites->findByDomain('example.org')['id']]);
+        self::assertNull($this->app->collector()->collect(new Request(
+            'POST',
+            '/c',
+            ['p' => '/'],
+            ['user-agent' => 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'origin' => 'https://www.www.example.org'],
+        ), time()));
+        self::assertSame(['example.org'], array_column($this->app->sites->all(), 'domain'));
+    }
+
     public function testForgottenSubdomainIsAddedOnRequest(): void
     {
         $sites = $this->app->sites;

@@ -19,7 +19,7 @@ GoatCounter est un super outil, et Helium partage sa vision de la vie privée. M
 - Visiteurs, pages vues, taux de rebond, visiteurs en ce moment, référents, campagnes, pays, langues, navigateurs, systèmes et écrans.
 - Événements, liens sortants, téléchargements et pages en erreur.
 - Plusieurs sites et sous-domaines, séparés ou additionnés.
-- Import depuis Umami, export en CSV.
+- Sauvegarde et restauration, export en CSV, import depuis Umami.
 - Du PHP sans dépendance, avec SQLite ou PostgreSQL. Il fonctionne sur un hébergement mutualisé et se gère entièrement depuis le navigateur.
 
 ## Installation
@@ -97,10 +97,26 @@ Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage «
 | `data/` | Base SQLite |
 | `bin/helium` | Mêmes opérations en ligne de commande, facultatif |
 
+## Pages en erreur
+
+Le bouton « Ignorer les pages en erreur » retire de tous les chiffres affichés les adresses dont le dernier code HTTP est 400 ou plus. Rien n'est effacé : il suffit de l'éteindre pour les retrouver. Leur liste reste visible, et les exports restent complets.
+
+Un visiteur est compté sur la page où il arrive. S'il arrive sur une page en erreur, il n'est donc plus compté, même s'il en a vu d'autres ensuite. Le taux de rebond et les pages par visite portent toujours sur toutes les pages.
+
+## Sauvegarder et restaurer
+
+« Admin » permet de télécharger tous les sites dans un seul fichier, et chaque site a le sien en bas de ses statistiques. Le fichier contient les réglages des sites et leurs totaux. Il ne contient ni le compte, ni les visites détaillées, ni les sels.
+
+Il se restaure depuis « Admin », y compris sur une autre installation ou un autre type de base :
+
+- Un site absent est recréé.
+- Seuls les jours absents sont ajoutés. Un jour qui a déjà des visites reste tel quel : rien n'est compté deux fois.
+- Un fichier abîmé est refusé en entier.
+
 ## Exporter
 
 En bas des statistiques d'un site, « Exporter » télécharge un CSV des totaux par jour : pages, liens, référents, pays,
-navigateurs… Séparateur `;`, encodage UTF-8. Un texte qui ressemble à une formule de tableur est précédé d'une apostrophe.
+navigateurs… Séparateur `;`, encodage UTF-8. Un texte qui ressemble à une formule de tableur est précédé d'une apostrophe. Ce fichier est fait pour un tableur : pour le relire dans Helium, utilisez la sauvegarde.
 
 ## Importer depuis Umami
 
@@ -192,15 +208,14 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 
 ### Priorité haute
 
-- [ ] Changement du mot de passe et de l'e-mail du compte
 - [ ] Mise à jour guidée, voire automatique, avec sauvegardes
-- [ ] Export réimportable
 - [ ] Alertes : pic de visites, nouvelle page 404, site muet
 - [ ] API
-- [ ] Bouton pour ignorer les pages d'erreur dans le comptage affiché
 
 ### Priorité moyenne
 
+- [ ] Choix libre des dates de la période
+- [ ] Vue de toutes les pages avec leur courbe, filtre par adresse
 - [ ] Lien public en lecture seule
 - [ ] Interface en anglais
 - [ ] Gestion des pages : fusion et suppression

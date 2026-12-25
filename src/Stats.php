@@ -23,18 +23,41 @@ final readonly class Stats
     /** @var array{id: int, path: string, is_event: int, status: int, base_id: int|null}|null page ou événement filtré */
     public ?array $filter;
 
-    /** @param int|null $siteId null pour additionner tous les sites */
+    private bool $ignoresErrors;
+
+    /**
+     * @param int|null $siteId null pour additionner tous les sites
+     * @param bool $ignoresErrors ne compte pas les adresses dont le dernier code HTTP est une erreur
+     */
     public function __construct(
         private Database $db,
         private ?int $siteId,
         private Period $period,
         ?int $pathId = null,
+        bool $ignoresErrors = false,
     ) {
         // Un identifiant inconnu ou d'un autre site est ignoré.
         $this->filter = $pathId === null ? null : $db->row(
             'SELECT id, path, is_event, status, base_id FROM paths WHERE id = ? AND site_id = ?',
             [$pathId, $siteId],
         );
+        // La page en erreur que l'on consulte garde ses chiffres.
+        $this->ignoresErrors = $ignoresErrors && ($this->filter['status'] ?? 0) < 400;
+    }
+
+    /** Condition qui écarte les adresses en erreur, vide si elles comptent. */
+    private function errorFilter(string $column): string
+    {
+        return $this->ignoresErrors ? self::exceptErrors($column, $this->sites()) : '';
+    }
+
+    /**
+     * @param string $column identifiant de l'adresse
+     * @param string $sites condition qui limite la recherche aux sites concernés
+     */
+    public static function exceptErrors(string $column, string $sites = '1 = 1'): string
+    {
+        return "AND $column NOT IN (SELECT id FROM paths WHERE $sites AND status >= 400)";
     }
 
     /** Condition sur la colonne site_id. La sous-requête garde l'usage des index, qui commencent par elle. */
@@ -83,7 +106,23 @@ final readonly class Stats
     }
 
     /**
-     * Part des visiteurs du site qui n'ont vu qu'une page, en pourcentage.
+     * Moyenne sur tout le site, pages en erreur comprises : les totaux ne disent pas quels visiteurs les ont vues.
+     *
+     * @return float|null null sans visiteur
+     */
+    public function pagesPerVisit(bool $previous = false): ?float
+    {
+        $row = $this->db->row(
+            "SELECT SUM(CASE WHEN p.is_event = 0 THEN c.total ELSE 0 END) AS views, SUM(c.entries) AS visitors
+             FROM hit_counts c JOIN paths p ON p.id = c.path_id WHERE c.{$this->sites()} AND c.hour >= ? AND c.hour <= ?",
+            self::bounds($previous ? $this->period->previous() : $this->period),
+        );
+
+        return $row['visitors'] > 0 ? $row['views'] / $row['visitors'] : null;
+    }
+
+    /**
+     * Part des visiteurs du site qui n'ont vu qu'une page, en pourcentage. Pages en erreur comprises, comme pagesPerVisit().
      *
      * @return float|null null si aucune donnée ne permet de la connaître
      */
@@ -124,7 +163,7 @@ final readonly class Stats
         return $this->paths(
             'JOIN paths l ON l.id = COALESCE(p.base_id, p.id)',
             'COALESCE(c.page_uniques, c.uniques)',
-            'p.is_event = 0',
+            "p.is_event = 0 {$this->errorFilter('p.id')}",
         );
     }
 
@@ -141,7 +180,7 @@ final readonly class Stats
         }
         $marks = implode(', ', array_fill(0, count($pageIds), '?'));
         $variants = [];
-        foreach ($this->paths('JOIN paths l ON l.id = p.id', 'c.uniques', "p.base_id IN ($marks)", $pageIds, 500) as $row) {
+        foreach ($this->paths('JOIN paths l ON l.id = p.id', 'c.uniques', "p.base_id IN ($marks) {$this->errorFilter('p.id')}", $pageIds, 500) as $row) {
             $variants[$row['base_id']][] = $row;
         }
 
@@ -190,7 +229,7 @@ final readonly class Stats
         [$filter, $params] = $this->condition('s');
         $rows = $this->db->run(
             "SELECT $label AS label, SUM($visitors) AS count FROM $table s $join
-             WHERE s.{$this->sites()} AND s.day >= ? AND s.day <= ? $filter
+             WHERE s.{$this->sites()} AND s.day >= ? AND s.day <= ? $filter {$this->errorFilter('s.path_id')}
              GROUP BY $label HAVING SUM($visitors) > 0 ORDER BY count DESC, label LIMIT " . self::LIMIT,
             [
                 $this->period->from->format('Y-m-d'), $this->period->to->format('Y-m-d'),
@@ -239,7 +278,7 @@ final readonly class Stats
         return $this->db->run(
             "SELECT c.hour, SUM($views) AS views, SUM($visitors) AS visitors
              FROM hit_counts c JOIN paths p ON p.id = c.path_id
-             WHERE c.{$this->sites()} AND c.hour >= ? AND c.hour <= ? $filter GROUP BY c.hour",
+             WHERE c.{$this->sites()} AND c.hour >= ? AND c.hour <= ? $filter {$this->errorFilter('c.path_id')} GROUP BY c.hour",
             [...self::bounds($period), ...$params],
         )->fetchAll();
     }

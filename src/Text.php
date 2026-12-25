@@ -80,10 +80,10 @@ final class Text
         return strtolower($matches[1]) . (isset($matches[2]) ? '-' . strtoupper($matches[2]) : '');
     }
 
-    /** Domaine en minuscules, sans www. */
+    /** Domaine en minuscules, sans www, même répété. */
     public static function domain(string $host): string
     {
-        return preg_replace('/^www\./', '', strtolower($host));
+        return preg_replace('/^(?:www\.)+/', '', strtolower($host));
     }
 
     /** Domaine d'une URL, ou chaîne vide. */

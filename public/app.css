@@ -31,8 +31,9 @@ header, main { width: min(44rem, 100% - 2rem); margin-inline: auto; }
 header { display: flex; align-items: center; gap: .5rem; padding-block: 1rem; }
 .corner { position: absolute; top: 0; right: 1rem; width: auto; }
 main { padding-block: 1rem 4rem; }
-footer { display: flex; justify-content: center; gap: 1.5rem; margin-top: auto; padding: 1rem; font-size: .875rem; }
-footer a { color: var(--muted); }
+footer { margin-top: auto; padding: 1rem; color: var(--muted); font-size: .875rem; text-align: center; }
+footer nav { display: flex; justify-content: center; gap: 1.5rem; }
+footer p { margin: .5rem 0 0; }
 .welcome { display: grid; place-items: center; flex: 1; }
 .welcome h1 { margin: 0; font-size: clamp(2.5rem, 12vw, 4.5rem); }
 .prose { width: min(38rem, 100% - 2rem); padding-top: 2rem; }
@@ -134,6 +135,12 @@ button, .button {
 
 .all { margin: 0 0 1.5rem; text-align: center; }
 .switch { width: fit-content; }
+.options { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.toggle { display: flex; align-items: center; gap: .5rem; padding: 0; background: none; color: inherit; font-weight: 400; }
+.toggle::before { content: ""; width: 2.25rem; height: 1.25rem; border: 1px solid var(--muted); border-radius: 1rem; background: radial-gradient(circle at .6rem 50%, var(--muted) .4rem, transparent .45rem); }
+.toggle[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at calc(100% - .6rem) 50%, var(--on-accent) .4rem, transparent .45rem) var(--accent); }
+.account button { display: block; margin-top: 1rem; }
+.restore { margin-block: 1rem .5rem; }
 .sites { width: 100%; margin-top: 0; }
 .sites :is(th, td) { padding-block: .6rem; }
 .sites :is(th, td):last-child { padding-right: 0; }
@@ -185,7 +192,8 @@ header:has(+ .wide) { width: min(64rem, 100% - 2rem); }
 .live, .note, .empty, .change { color: var(--muted); }
 .note { margin-top: 2rem; font-size: .875rem; }
 
-.periods { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: 1.5rem; }
+.periods { display: flex; flex-wrap: wrap; gap: .25rem; }
+.wide .errors { margin-bottom: 1.5rem; }
 .periods a { padding: .5rem .75rem; border-radius: .5rem; text-decoration: none; }
 .periods a:hover { background: var(--bar); }
 .periods [aria-current] { background: var(--accent); color: var(--on-accent); }

@@ -48,10 +48,17 @@ final class Session
         return $_SESSION['user'] ?? null;
     }
 
-    public function logIn(int $userId): void
+    /** @param string $key empreinte du mot de passe, relue à chaque page par isCurrent() */
+    public function logIn(int $userId, string $key): void
     {
         session_regenerate_id(true);
-        $_SESSION = ['user' => $userId, 'csrf' => bin2hex(random_bytes(32))];
+        $_SESSION = ['user' => $userId, 'key' => $key, 'csrf' => bin2hex(random_bytes(32))];
+    }
+
+    /** Faux si le mot de passe a changé depuis la connexion, ou si l'utilisateur n'existe plus. */
+    public function isCurrent(?string $key): bool
+    {
+        return $key !== null && hash_equals($key, $_SESSION['key'] ?? '');
     }
 
     public function logOut(): void

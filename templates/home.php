@@ -34,7 +34,10 @@
         <?php if (count($sites) > 1): ?>
             <p class="all"><a class="button quiet" href="<?= $e($base) ?>/all">Stats de tous les sites</a></p>
         <?php endif ?>
-        <label class="check switch"><input id="live" type="checkbox" role="switch" checked> Classement en direct</label>
+        <div class="options">
+            <label class="check switch"><input id="live" type="checkbox" role="switch" checked> Classement en direct</label>
+            <?php require __DIR__ . '/errors.php' ?>
+        </div>
         <table id="ranking" class="sites">
             <thead>
                 <tr>

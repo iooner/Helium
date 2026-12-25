@@ -74,6 +74,11 @@ final readonly class App
         return new UmamiImport($this->db, $this->sites, new References($this->db));
     }
 
+    public function backup(): Backup
+    {
+        return new Backup($this->db, $this->sites);
+    }
+
     /** Met les totaux à jour et efface tout ce qui a expiré. */
     public function maintain(int $now): void
     {

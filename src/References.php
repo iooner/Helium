@@ -48,7 +48,12 @@ final class References
 
     public function referrer(?Referrer $referrer): ?int
     {
-        return $referrer ? $this->id('refs', ['ref' => $referrer->ref, 'scheme' => $referrer->scheme]) : null;
+        return $referrer ? $this->ref($referrer->ref, $referrer->scheme) : null;
+    }
+
+    public function ref(string $ref, string $scheme): int
+    {
+        return $this->id('refs', ['ref' => $ref, 'scheme' => $scheme]);
     }
 
     public function campaign(int $siteId, string $name): ?int

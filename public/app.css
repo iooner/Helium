@@ -29,6 +29,7 @@ body {
 
 header, main { width: min(44rem, 100% - 2rem); margin-inline: auto; }
 header { display: flex; align-items: center; gap: .5rem; padding-block: 1rem; }
+.corner { position: absolute; top: 0; right: 1rem; width: auto; }
 main { padding-block: 1rem 4rem; }
 footer { display: flex; justify-content: center; gap: 1.5rem; margin-top: auto; padding: 1rem; font-size: .875rem; }
 footer a { color: var(--muted); }

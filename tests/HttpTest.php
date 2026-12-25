@@ -190,6 +190,8 @@ final class HttpTest extends TestCase
             self::assertSame(200, $status, $path);
             self::assertStringContainsString($text, $body);
             self::assertStringNotContainsString('example.org', $body);
+            self::assertStringContainsString('id="theme"', $body);
+            self::assertStringNotContainsString('Déconnexion', $body);
             self::assertStringNotContainsString('/login', $body);
             self::assertStringNotContainsStringIgnoringCase('Set-Cookie', $headers);
         }

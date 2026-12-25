@@ -109,6 +109,8 @@ Dans Umami, exporter les données d'un site, puis envoyer le zip depuis la page 
 
 `public/.user.ini` autorise des fichiers de 64 Mo, si l'hébergeur en tient compte. Le format zip demande l'extension PHP `zip`.
 
+L'import de journaux de serveur web (Apache, nginx, Caddy) n'est pas prévu pour le moment.
+
 ## Vie privée
 
 ### Ce qui est enregistré
@@ -181,6 +183,34 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 - `status` est le code HTTP de la page, envoyé une seule fois par chargement. Une page d'erreur n'est comptée que si elle contient la balise.
 - `click` envoie les liens vers un autre site et les fichiers téléchargés, sans leurs paramètres (`e=2`). Le serveur distingue les deux. Dans un wiki, `Fichier:plan.pdf` est une page, pas un fichier.
 - `moved` suit les adresses modifiées sans recharger. `a` dit au serveur ce qui a changé : `q` pour le chemin ou les paramètres, `h` pour l'ancre. Il ignore la visite si le site n'enregistre pas cette partie. Une ancre retirée referme en général un panneau : ce n'est pas une nouvelle page.
+
+## À venir
+
+### Priorité haute
+
+- [ ] Changement du mot de passe et de l'e-mail du compte
+- [ ] Mise à jour guidée, voire automatique, avec sauvegardes
+- [ ] Export réimportable
+- [ ] Alertes : pic de visites, nouvelle page 404, site muet
+- [ ] API
+- [ ] Bouton pour ignorer les pages d'erreur dans le comptage affiché
+
+### Priorité moyenne
+
+- [ ] Lien public en lecture seule
+- [ ] Interface en anglais
+- [ ] Gestion des pages : fusion et suppression
+- [ ] Notes sur le graphique
+- [ ] Plusieurs utilisateurs
+
+### Priorité basse
+
+- [ ] Double authentification
+- [ ] Résumé par e-mail le lundi
+- [ ] Statistiques intégrables dans un autre site
+- [ ] Compatibilité MySQL
+- [ ] Migration d'un type de base à l'autre
+- [ ] Filtres croisés
 
 ## Licence
 

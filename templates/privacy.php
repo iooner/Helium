@@ -13,6 +13,8 @@
     </ul>
     <p>Si une adresse contient une recherche, celle-ci peut être enregistrée. Les mots de passe, jetons et e-mails reconnaissables en sont retirés avant l’envoi, mais ce tri n’est pas infaillible.</p>
 
+    <p>Pour les appels à un service, comme une API ou un flux, seuls des totaux sont enregistrés : l’adresse demandée et l’heure, puis par jour le nom et la version majeure du programme utilisé, et le pays. L’heure du dernier appel est aussi gardée.</p>
+
     <h2>Ce qui ne l’est pas</h2>
     <p>Helium ne dépose aucun cookie sur les sites mesurés et n’enregistre pas votre adresse IP dans ses statistiques. Rien n’est vendu ni utilisé pour de la publicité.</p>
 

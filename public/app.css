@@ -45,6 +45,7 @@ footer p { margin: .5rem 0 0; }
 
 h1 { font-size: 1.6rem; margin: 0 0 1rem; }
 h2 { font-size: 1.1rem; margin: 0 0 .25rem; }
+h3 { font-size: 1rem; margin: 1.5rem 0 0; }
 p { margin: 0 0 1rem; }
 section { margin-top: 2.5rem; }
 small { color: var(--muted); font-size: .875rem; }
@@ -54,7 +55,7 @@ a { color: inherit; }
 .logo::before { content: ""; width: 1.4em; height: 1.4em; background: url(logo.svg) center / contain no-repeat; }
 label { display: block; margin-top: 1rem; font-weight: 600; }
 
-input {
+input, select {
     width: 100%;
     min-height: 2.75rem;
     padding: .5rem .75rem;
@@ -103,8 +104,12 @@ button, .button {
     background: var(--surface);
 }
 .snippet code { flex: 1 1 16rem; overflow-wrap: anywhere; }
+.snippet + .help { margin: 1rem 0 0; }
+.help + ul { margin-top: .25rem; }
+.snippet .block { flex-basis: 100%; white-space: pre-wrap; }
 
 .add { margin-top: 1.5rem; }
+.link { grid-column: 1 / -1; justify-self: start; padding-inline: 0; background: none; color: inherit; font-size: .875rem; font-weight: 400; text-decoration: underline; }
 .counters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 0 0 1.5rem; text-align: center; }
 .counters div {
     display: flex;
@@ -142,6 +147,7 @@ button, .button {
 .account button { display: block; margin-top: 1rem; }
 .restore { margin-block: 1rem .5rem; }
 .sites { width: 100%; margin-top: 0; }
+#services th:not(:first-child) { vertical-align: bottom; }
 .sites :is(th, td) { padding-block: .6rem; }
 .sites :is(th, td):last-child { padding-right: 0; }
 .sites tbody th { overflow-wrap: anywhere; }
@@ -179,6 +185,12 @@ header .fill { fill: currentColor; }
     .sites :is(th, td) { padding-right: .75rem; }
     .sites thead { font-size: .8rem; }
     .ranked tbody th { padding-left: 1.25rem; }
+    /* Le domaine passe au-dessus de ses trois valeurs. */
+    #services tr { display: grid; grid-template-columns: 1fr 1.2fr 1.2fr; border-bottom: 1px solid var(--line); }
+    #services :is(th, td) { padding-block: .3rem; border: 0; overflow-wrap: anywhere; }
+    #services th:first-child { grid-column: 1 / -1; }
+    #services thead th:first-child { display: none; }
+    #services :is(td, thead th):nth-child(2) { text-align: left; }
 }
 summary { color: var(--muted); cursor: pointer; }
 details form { padding-top: .75rem; }
@@ -208,6 +220,7 @@ header:has(+ .wide) { width: min(64rem, 100% - 2rem); }
 .tiles .change { font-size: .875rem; font-weight: 400; }
 .visitors { --key: var(--visitors); }
 .views { --key: var(--views); }
+.calls { --key: var(--visitors); }
 
 .chart { margin: 0 0 2.5rem; }
 .plot { position: relative; height: 14rem; padding-top: 1.25rem; }

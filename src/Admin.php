@@ -46,6 +46,7 @@ final readonly class Admin
         $router->add(['POST'], '/sites/keep', $this->protect($this->keepSite(...)));
         $router->add(['POST'], '/sites/subdomains', $this->protect($this->adoptSubdomains(...)));
         $router->add(['POST'], '/account', $this->protect($this->updateAccount(...)));
+        $router->add(['GET'], '/integration', $this->protect($this->integration(...)));
         $router->add(['GET'], '/backup', $this->protect($this->backup(...)));
         $router->add(['GET'], '/site/{code}/backup', $this->protect($this->backup(...)));
         $router->add(['POST'], '/restore', $this->protect($this->restore(...)));
@@ -218,14 +219,32 @@ final readonly class Admin
         $sites = array_map(static fn (array $site): array => [
             'visitors' => (int) $site['visitors'],
             'views' => (int) $site['views'],
+            'calls' => (int) $site['calls'],
             'active' => $active[$site['id']] ?? 0,
         ] + $site, $this->app->sites->withCounts(strtotime('today', $now), $this->app->settings->ignoresErrors()));
 
         return $this->page($request, $session, 'home', [
             'sites' => $sites,
+            'services' => $this->app->sites->services($now),
             'pending' => $this->app->sites->pending(),
             'ignoresErrors' => $this->app->settings->ignoresErrors(),
-            'script' => sprintf('<script defer src="%s/s.js"></script>', $request->origin . $request->basePath),
+            'url' => $request->origin . $request->basePath,
+        ]);
+    }
+
+    /** Exemples à copier pour compter les appels d'un service. Contiennent sa clé. */
+    private function integration(Request $request, Session $session): Response
+    {
+        $site = $this->app->sites->findByCode($request->text('site', 253));
+        if ($site === null) {
+            return Response::text(404, 'Site introuvable');
+        }
+
+        return $this->page($request, $session, 'integration', [
+            'title' => 'Service',
+            'site' => $site,
+            'url' => $request->origin . $request->basePath,
+            'key' => $this->app->calls()->key($site['domain']),
         ]);
     }
 
@@ -262,6 +281,7 @@ final readonly class Admin
         return $this->page($request, $session, 'site', [
             'title' => $site['domain'],
             'site' => $site,
+            'isService' => isset($this->app->sites->services($now)[$site['id']]),
             'period' => $period,
             'stats' => $stats,
             'ignoresErrors' => $ignoresErrors,
@@ -369,9 +389,14 @@ final readonly class Admin
     private function addSite(Request $request, Session $session): Response
     {
         try {
-            $domain = $this->app->sites->add($request->text('domain', 255));
+            $isService = $request->text('service', 1) === '1';
+            $domain = $this->app->sites->add($request->text('domain', 255), $isService);
         } catch (\InvalidArgumentException $e) {
             return $this->back($request, $session, $e->getMessage(), true);
+        }
+
+        if ($isService) {
+            return Response::redirect("$request->basePath/integration?" . http_build_query(['site' => $domain]));
         }
 
         return $this->back($request, $session, "$domain est ajouté. Collez la balise ci-dessous dans ses pages.");

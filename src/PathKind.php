@@ -11,6 +11,8 @@ enum PathKind: int
     case Event = 1;
     case Link = 2;
     case Download = 3;
+    /** Appel d'un service (Calls), sans visiteur. */
+    case Call = 4;
 
     public function label(): string
     {
@@ -19,6 +21,7 @@ enum PathKind: int
             self::Event => 'Événement',
             self::Link => 'Lien sortant',
             self::Download => 'Téléchargement',
+            self::Call => 'Appel',
         };
     }
 }

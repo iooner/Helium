@@ -91,4 +91,16 @@ final class Text
     {
         return self::domain((string) parse_url(mb_scrub($url, 'UTF-8'), PHP_URL_HOST));
     }
+
+    /** Moment récent, comme « hier à 18:04 ». */
+    public static function moment(int $at, int $now): string
+    {
+        $day = match (date('Y-m-d', $at)) {
+            date('Y-m-d', $now) => 'aujourd’hui',
+            date('Y-m-d', strtotime('yesterday', $now)) => 'hier',
+            default => 'le ' . date('d/m/Y', $at),
+        };
+
+        return "$day à " . date('H:i', $at);
+    }
 }

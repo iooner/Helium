@@ -69,6 +69,9 @@ for (const plot of document.querySelectorAll('[data-chart]')) {
   })
 }
 
+// Applique un changement. Redéfini ci-dessous pour animer le tableau des sites.
+let animate = change => change()
+
 // Tableau des sites : tri au choix, ou classement en direct dont les lignes glissent à leur nouvelle place.
 const ranking = document.getElementById('ranking')
 if (ranking) {
@@ -102,7 +105,7 @@ if (ranking) {
   }
 
   // Applique un changement, puis anime les lignes déplacées et les nombres modifiés.
-  const animate = change => {
+  animate = change => {
     const before = new Map([...body.rows].map(row => [row.dataset.id, {
       top: row.offsetTop,
       cells: [...row.cells].map(cell => cell.textContent),
@@ -136,7 +139,9 @@ if (ranking) {
   })
   if (column !== 'live' && !COLUMNS.includes(column)) column = 'live'
   sort()
+}
 
+if (document.querySelector('[data-live]')) {
   // Relit la page tant que l'onglet est visible, et remplace les blocs qui changent.
   setInterval(async () => {
     if (document.hidden) return

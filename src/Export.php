@@ -21,20 +21,35 @@ final readonly class Export
         fwrite($file, "\u{FEFF}");
         self::write($file, self::HEADER);
         $this->writeAddresses($file, $period);
-        foreach (Stats::DIMENSIONS as $dimension => [$table, $join, $label, $type]) {
-            $rows = $this->db->run(
-                "SELECT s.day, $label AS label, SUM(s.entries) AS visitors FROM $table s $join
-                 WHERE s.site_id = ? AND s.day >= ? AND s.day <= ?
-                 GROUP BY s.day, $label HAVING SUM(s.entries) > 0 ORDER BY s.day, visitors DESC, label",
-                [$this->siteId, $period?->from->format('Y-m-d') ?? '', $period?->to->format('Y-m-d') ?? '9999'],
-            );
-            while ($row = $rows->fetch()) {
-                self::write($file, [$row['day'], $type, Stats::label($dimension, $row['label']), $row['visitors'], '']);
+        foreach (Stats::DIMENSIONS as $dimension => $source) {
+            foreach ($this->distribution($source, 's.entries', '', $period) as $row) {
+                self::write($file, [$row['day'], $source[3], Stats::label($dimension, $row['label']), $row['count'], '']);
+            }
+        }
+        foreach (Stats::CALLERS as $dimension => $source) {
+            foreach ($this->distribution($source, 's.uniques', Stats::onlyCalls(), $period) as $row) {
+                self::write($file, [$row['day'], $source[3], Stats::label($dimension, $row['label']), 0, $row['count']]);
             }
         }
         rewind($file);
 
         return stream_get_contents($file);
+    }
+
+    /**
+     * @param array{string, string, string, string} $source voir Stats::DIMENSIONS
+     * @return iterable<array{day: string, label: string|int|null, count: int|string}>
+     */
+    private function distribution(array $source, string $count, string $where, ?Period $period): iterable
+    {
+        [$table, $join, $label] = $source;
+
+        return $this->db->run(
+            "SELECT s.day, $label AS label, SUM($count) AS count FROM $table s $join
+             WHERE s.site_id = ? AND s.day >= ? AND s.day <= ? $where
+             GROUP BY s.day, $label HAVING SUM($count) > 0 ORDER BY s.day, count DESC, label",
+            [$this->siteId, $period?->from->format('Y-m-d') ?? '', $period?->to->format('Y-m-d') ?? '9999'],
+        );
     }
 
     /** @param resource $file */

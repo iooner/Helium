@@ -45,7 +45,17 @@ Remplacez les fichiers sans toucher à `data/` ni à `config.php`. Helium met la
 
 ## Suivre un site
 
-Ajoutez son domaine dans Helium, puis collez la balise affichée dans toutes ses pages :
+Ajoutez son domaine dans Helium, avec « Ajouter un site » ou « Ajouter un service ». L'accueil donne alors le code à copier, de trois façons :
+
+| Moyen | Pour | Compte |
+| --- | --- | --- |
+| Script | Un site web | Visiteurs, pages, événements |
+| Image de secours | Les visiteurs sans JavaScript | Visiteurs, pages |
+| Service | Une API, un flux, un script, une tâche planifiée | Appels |
+
+### Script
+
+À coller dans toutes les pages, avant `</head>` :
 
 ```html
 <script defer src="https://stats.example.com/s.js"></script>
@@ -59,11 +69,50 @@ Les liens sortants, les téléchargements et les changements d'adresse sans rech
 
 - Événement : `helium('inscription')`
 - Page vue à déclarer soi-même : `helium()`
-- Visiteurs sans JavaScript :
 
-  ```html
-  <noscript><img src="https://stats.example.com/c" referrerpolicy="no-referrer-when-downgrade" alt=""></noscript>
+### Image de secours
+
+À ajouter au script, avant `</body>`, pour compter aussi les visiteurs sans JavaScript :
+
+```html
+<noscript><img src="https://stats.example.com/c" referrerpolicy="no-referrer-when-downgrade" alt=""></noscript>
+```
+
+### Service
+
+Une API, un flux ou un script n'a pas de page où placer une balise. Il signale alors lui-même chaque appel à Helium. « Ajouter un service » ouvre deux exemples prêts à copier, à retrouver ensuite avec le bouton « Intégration », sous les statistiques du domaine.
+
+- **PHP**, pour un fichier qui répond à des requêtes. L'appel est signalé une fois la réponse envoyée. Demande l'extension `curl`.
+- **curl**, pour un script, une tâche planifiée ou un autre langage :
+
+  ```sh
+  curl -fsS -o /dev/null --max-time 5 -G 'https://stats.example.com/call' \
+    -H 'X-Helium-Key: CLÉ_DU_DOMAINE' \
+    -d 'site=api.example.com' \
+    -d 'program=cron' \
+    -d 'path=/'
   ```
+
+  `program` dit **qui** appelle, par exemple `cron`. `path` dit **ce qui** est appelé. C'est un nom libre, qui apparaît dans la liste des adresses :
+
+  - `path=/` : le service en général
+  - `path=/meteo` : une route précise
+  - `path=/backup-nuit` : une tâche planifiée
+
+Choisissez PHP ou curl pour un même service : avec les deux, chaque appel compterait double. L'exemple PHP remplit `program` et `path` tout seul.
+
+Helium répond 204 si l'appel est compté, 403 si le domaine ou la clé est inconnu.
+
+**La clé reste côté serveur** : ne la mettez ni dans une page publique, ni dans un dépôt public. Elle est propre à un domaine et ne permet que d'y ajouter des appels. Pendant l'exécution de curl, les autres comptes d'un serveur partagé peuvent parfois la lire. Elle n'est pas dans les sauvegardes : sur une autre installation, copiez à nouveau le code.
+
+Helium compte des appels, pas des visiteurs. De celui qui appelle, il reçoit seulement, et si le code les transmet :
+
+- **Son programme** (`program`) : nom et version majeure, comme `curl 8` ou `Firefox 140`. L'exemple PHP le déduit du user-agent, dont le reste ne quitte pas votre serveur. L'appelant choisit ce nom, qui peut donc être faux. Au-delà de 200 programmes par domaine, les nouveaux sont réunis sous « Autres ».
+- **Son pays** (`country`, comme `BE`) : l'exemple PHP le transmet si votre domaine passe par Cloudflare, qui le fournit. Sinon, la liste des pays n'apparaît pas. Sans Cloudflare, un appelant peut aussi l'inventer.
+
+N'envoyez jamais un user-agent entier : Helium compterait « Inconnu », mais il resterait dans les journaux du serveur.
+
+L'accueil range à part, dans « Services », les domaines qui ne reçoivent que des appels : aucun réglage à faire. Tant qu'un domaine n'a aucune donnée, il est rangé selon le bouton qui l'a ajouté. Ce bloc montre les appels du jour, le dernier appel et le programme principal des 30 derniers jours. Un domaine qui a eu des visites dans les 30 derniers jours reste dans les sites, avec ses appels en plus.
 
 ### Si rien ne remonte
 
@@ -144,7 +193,7 @@ les jetons, mots de passe, e-mails et identifiants publicitaires reconnaissables
 visiteur peut rester. Une ancre sans `=` ni `/` désigne un endroit de la page : elle n'est pas enregistrée.
 
 La clé `collect` des réglages d'un site désactive chaque champ : `{"collect": {"language": false}}`.
-Champs possibles : `query` (paramètres), `hash` (ancre), `referrer`, `campaign`, `width`, `browser`, `system`, `country`, `language`.
+Champs possibles : `query` (paramètres), `hash` (ancre), `referrer`, `campaign`, `width`, `browser`, `system`, `country`, `language`. Pour un service, `browser` désactive le programme et `country` le pays.
 
 ### Ce qui ne l'est jamais
 
@@ -159,6 +208,8 @@ visitée, dans ses propres journaux d'accès : c'est à régler chez l'hébergeu
 
 `sha256(sel du jour, IP, user-agent, site)` désigne une session, identifiée par un UUID aléatoire.
 Le hash n'est pas copié dans les hits.
+
+L'appel d'un service n'a pas de session. Seuls sont gardés des totaux, par heure pour l'adresse, par jour pour le programme et le pays, et l'heure du dernier appel. L'IP de l'appelant n'est pas transmise à Helium.
 
 | Donnée | Durée de vie |
 | --- | --- |

@@ -60,19 +60,18 @@
     </section>
 
     <section>
-        <h2>Pays des visiteurs</h2>
+        <h2>Pays</h2>
         <?php if ($hasCloudflareCountry): ?>
-            <p>Rien à faire : Cloudflare indique déjà le pays de chaque visite.</p>
-        <?php else: ?>
-            <p><?= $hasGeoIp
-                ? 'La base des pays est installée. Une nouvelle édition paraît chaque mois : la tâche cron ci-dessous l’installe pour vous.'
-                : 'Installez la base des pays pour connaître l’origine des visites. Les visites déjà reçues resteront sans pays.' ?></p>
-            <form method="post" action="<?= $e($base) ?>/geoip">
-                <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-                <button class="quiet"><?= $hasGeoIp ? 'Mettre à jour' : 'Installer' ?></button>
-            </form>
-            <small><a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></small>
+            <p>Cloudflare indique déjà le pays de chaque visite. La base des pays sert pour les appels aux services qui ne passent pas par Cloudflare.</p>
         <?php endif ?>
+        <p><?= $hasGeoIp
+            ? 'La base des pays est installée. Une nouvelle édition paraît chaque mois : la tâche cron ci-dessous l’installe pour vous.'
+            : 'Installez la base des pays pour connaître l’origine des visites et des appels. Ceux déjà reçus resteront sans pays.' ?></p>
+        <form method="post" action="<?= $e($base) ?>/geoip">
+            <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
+            <button class="quiet"><?= $hasGeoIp ? 'Mettre à jour' : 'Installer' ?></button>
+        </form>
+        <small><a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></small>
     </section>
 
     <section>

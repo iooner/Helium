@@ -6,6 +6,9 @@ namespace Helium;
 
 final readonly class Sites
 {
+    /** Sans visite depuis ce délai, un domaine appelé, ou ajouté comme service, est un service. */
+    private const int SERVICE_AFTER = 30 * 86400;
+
     /** Sous-domaines ajoutés d'office et pas encore gardés, par site : borne les ajouts dus à de fausses visites. */
     private const int MAX_PENDING = 20;
 
@@ -102,19 +105,60 @@ final readonly class Sites
         }
     }
 
-    /** @return list<array<string, mixed>> sites avec leurs pages vues et visiteurs depuis cet instant */
+    /** @return list<array<string, mixed>> sites avec leurs pages vues, visiteurs et appels depuis cet instant */
     public function withCounts(int $since, bool $ignoresErrors = false): array
     {
         return $this->db->run(
-            'SELECT s.id, s.code, s.domain,
+            'SELECT s.id, s.code, s.domain, s.last_call_at,
                     COALESCE(SUM(CASE WHEN p.is_event = 0 THEN c.total END), 0) AS views,
-                    COALESCE(SUM(c.entries), 0) AS visitors
+                    COALESCE(SUM(c.entries), 0) AS visitors,
+                    COALESCE(SUM(CASE WHEN p.is_event = ' . PathKind::Call->value . ' THEN c.total END), 0) AS calls
              FROM sites s
              LEFT JOIN hit_counts c ON c.site_id = s.id AND c.hour >= ? ' . ($ignoresErrors ? Stats::exceptErrors('c.path_id') : '') . '
              LEFT JOIN paths p ON p.id = c.path_id
-             GROUP BY s.id, s.code, s.domain ORDER BY s.domain',
+             GROUP BY s.id, s.code, s.domain, s.last_call_at ORDER BY s.domain',
             [$since],
         )->fetchAll();
+    }
+
+    /**
+     * Services : domaines qui ne reçoivent que des appels. Sans aucune donnée, la façon dont ils ont été ajoutés décide.
+     *
+     * @return array<int, string> identifiant => programme qui appelle le plus, vide s'il n'est pas connu
+     */
+    public function services(int $now): array
+    {
+        $since = $now - self::SERVICE_AFTER;
+        $sites = $this->db->run(
+            'SELECT id, settings, last_call_at FROM sites
+             WHERE NOT EXISTS (SELECT 1 FROM hit_counts c WHERE c.site_id = sites.id AND c.hour >= ? AND c.entries > 0)',
+            [$since],
+        )->fetchAll();
+        $programs = [];
+        foreach ($sites as ['id' => $id, 'settings' => $settings, 'last_call_at' => $lastCall]) {
+            if ($lastCall === null && !(json_decode($settings, true)['service'] ?? false)) {
+                continue;
+            }
+            $programs[$id] = (string) $this->db->value(
+                'SELECT p.name FROM program_stats s JOIN programs p ON p.id = s.program_id
+                 WHERE s.site_id = ? AND s.day >= ? GROUP BY p.name ORDER BY SUM(s.uniques) DESC, p.name LIMIT 1',
+                [$id, date('Y-m-d', $since)],
+            );
+        }
+
+        return $programs;
+    }
+
+    /** Retrouve l'heure du dernier appel dans les totaux restaurés. */
+    public function refreshLastCall(int $id): void
+    {
+        $last = $this->db->value(
+            'SELECT MAX(c.hour) FROM hit_counts c JOIN paths p ON p.id = c.path_id WHERE c.site_id = ? AND p.is_event = ?',
+            [$id, PathKind::Call->value],
+        );
+        if ($last !== null) {
+            $this->db->run('UPDATE sites SET last_call_at = ? WHERE id = ? AND (last_call_at IS NULL OR last_call_at < ?)', [$last, $id, $last]);
+        }
     }
 
     /** @return list<array{label: string, code: string, count: int}> visiteurs par site, du plus visité au moins visité */
@@ -123,17 +167,17 @@ final readonly class Sites
         $rows = $this->db->run(
             'SELECT s.domain AS label, s.code, SUM(c.entries) AS count FROM hit_counts c JOIN sites s ON s.id = c.site_id
              WHERE c.site_id IN (SELECT id FROM sites) AND c.hour >= ? AND c.hour <= ? ' . ($ignoresErrors ? Stats::exceptErrors('c.path_id') : '') . '
-             GROUP BY s.domain, s.code ORDER BY count DESC, s.domain',
+             GROUP BY s.domain, s.code HAVING SUM(c.entries) > 0 ORDER BY count DESC, s.domain',
             [$period->from->getTimestamp(), $period->to->getTimestamp()],
         )->fetchAll();
 
         return array_map(static fn (array $row): array => ['count' => (int) $row['count']] + $row, $rows);
     }
 
-    /** @return array{id: int, code: string, domain: string}|null */
+    /** @return array{id: int, code: string, domain: string, last_call_at: int|null}|null */
     public function findByCode(string $code): ?array
     {
-        return $this->db->row('SELECT id, code, domain FROM sites WHERE code = ?', [$code]);
+        return $this->db->row('SELECT id, code, domain, last_call_at FROM sites WHERE code = ?', [$code]);
     }
 
     /**
@@ -141,7 +185,7 @@ final readonly class Sites
      *
      * @return string domaine retenu
      */
-    public function add(string $input): string
+    public function add(string $input, bool $isService = false): string
     {
         $url = trim($input);
         $host = (string) parse_url(str_contains($url, '://') ? $url : "https://$url", PHP_URL_HOST);
@@ -156,10 +200,10 @@ final readonly class Sites
             throw new \InvalidArgumentException("$domain est déjà suivi.");
         }
 
-        $this->db->transaction(function () use ($domain): void {
+        $this->db->transaction(function () use ($domain, $isService): void {
             $this->db->run(
-                'INSERT INTO sites (account_id, code, domain, created_at) VALUES (?, ?, ?, ?)',
-                [Accounts::ensure($this->db), $domain, $domain, time()],
+                'INSERT INTO sites (account_id, code, domain, settings, created_at) VALUES (?, ?, ?, ?, ?)',
+                [Accounts::ensure($this->db), $domain, $domain, $isService ? '{"service":true}' : '{}', time()],
             );
         });
 
@@ -181,6 +225,7 @@ final readonly class Sites
             $settings = array_filter([
                 'auto' => ($settings['auto'] ?? false) === true,
                 'subdomains' => ($settings['subdomains'] ?? false) === true,
+                'service' => ($settings['service'] ?? false) === true,
                 'collect' => array_filter((array) ($settings['collect'] ?? []), is_bool(...)),
                 'ignored' => array_values(array_filter((array) ($settings['ignored'] ?? []), is_string(...))),
             ]);

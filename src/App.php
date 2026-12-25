@@ -40,6 +40,7 @@ final readonly class App
 
         $router = new Router();
         $router->add(['GET', 'POST'], '/c', $this->collect(...));
+        $router->add(['GET'], '/call', $this->call(...));
         $router->add(['GET'], '/cron/{token}', $this->cron(...));
         (new Admin($this))->register($router);
 
@@ -72,6 +73,11 @@ final readonly class App
     public function umami(): UmamiImport
     {
         return new UmamiImport($this->db, $this->sites, new References($this->db));
+    }
+
+    public function calls(): Calls
+    {
+        return new Calls($this->db, $this->sites, $this->settings, $this->geoIp);
     }
 
     public function backup(): Backup
@@ -119,6 +125,24 @@ final readonly class App
     private function aggregator(): Aggregator
     {
         return new Aggregator($this->db);
+    }
+
+    /** Appel signalé par un service. Sa clé et l'IP de l'appelant sont dans des en-têtes : une adresse finit dans les journaux d'accès. */
+    private function call(Request $request): Response
+    {
+        $isRecorded = $this->calls()->record(
+            $request->text('site', 253),
+            $request->header('x-helium-key'),
+            $request->text('path', 1024),
+            time(),
+            $request->text('program', 256),
+            $request->text('country', 8),
+            $request->header('x-helium-ip'),
+        );
+
+        return $isRecorded
+            ? new Response(204, '', ['Cache-Control' => 'no-store'])
+            : Response::text(403, 'Site ou clé inconnus');
     }
 
     /** Même réponse que le hit soit accepté ou rejeté. */

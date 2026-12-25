@@ -6,13 +6,22 @@ $pathId = $filter['id'] ?? null;
 $totals = $stats->totals();
 $previous = $stats->totals(previous: true);
 $series = $stats->series();
-$chart = new Helium\Chart($series);
 $kind = Helium\PathKind::from($filter['is_event'] ?? 0);
 $metrics = ['visitors' => 'Visiteurs', 'views' => match ($kind) {
     Helium\PathKind::Page => 'Pages vues',
     Helium\PathKind::Event => 'Événements',
     default => 'Clics',
 }];
+$calls = ['calls' => $stats->calls()];
+$callsBefore = ['calls' => $stats->calls(previous: true)];
+// Un service n'a ni visiteurs ni pages vues : seuls ses appels sont montrés, sauf si la période contient d'anciennes visites.
+$isService = $kind === Helium\PathKind::Call
+    || !$filter && ($isService ?? $calls['calls'] + $callsBefore['calls'] > 0) && array_sum($totals) + array_sum($previous) === 0;
+$metrics = $isService ? ['calls' => 'Appels'] : $metrics;
+$chart = new Helium\Chart($series, array_keys($metrics));
+$tiles = $calls['calls'] > 0 ? $metrics + ['calls' => 'Appels'] : $metrics;
+$totals += $calls;
+$previous += $callsBefore;
 $panels = [
     'Référents' => $stats->top('refs'),
     'Pays' => $stats->top('countries'),
@@ -22,7 +31,13 @@ $panels = [
     'Langues' => $stats->top('languages'),
     'Campagnes' => $stats->top('campaigns'),
 ];
-if (!$filter) {
+$callers = [
+    'Programmes appelants' => $stats->callers('programs'),
+    'Pays appelants' => $stats->callers('countries'),
+];
+if ($isService) {
+    $panels = ($filter ? [] : ['Appels' => $stats->events(Helium\PathKind::Call)]) + $callers;
+} elseif (!$filter) {
     $pages = $stats->pages();
     $variants = $stats->variants(array_column($pages, 'id'));
     if ($site === null) {
@@ -33,7 +48,8 @@ if (!$filter) {
         'Liens sortants' => $stats->events(Helium\PathKind::Link),
         'Téléchargements' => $stats->events(Helium\PathKind::Download),
         'Événements' => $stats->events(),
-    ];
+        'Appels' => $stats->events(Helium\PathKind::Call),
+    ] + $callers;
     // Moyennes par visite : elles n'ont de sens que pour tout le site.
     $averages = [
         'Pages par visite' => [$stats->pagesPerVisit(), $stats->pagesPerVisit(previous: true), ''],
@@ -45,6 +61,7 @@ if (!$filter) {
 [$path, $variant] = $filter && !$filter['is_event'] ? Helium\Text::split($filter['path']) : [$filter['path'] ?? '', ''];
 
 $clicked = ['Liens sortants', 'Téléchargements', 'Événements'];
+$called = ['Appels', ...array_keys($callers)];
 
 /** Ligne d'adresse : code HTTP s'il sort de l'ordinaire, puis chemin ou variante lisible. */
 $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $site, $period, $number): void { ?>
@@ -57,7 +74,11 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
 <main class="wide">
     <div class="heading">
         <h1><?= $e($title) ?></h1>
-        <span class="live"><?= $active === 0 ? 'Personne en ce moment' : $number($active) . ' en ce moment' ?></span>
+        <?php if (!$isService): ?>
+            <span class="live"><?= $active === 0 ? 'Personne en ce moment' : $number($active) . ' en ce moment' ?></span>
+        <?php elseif ($site !== null): ?>
+            <span class="live">Service, <?= $site['last_call_at'] === null ? 'aucun appel' : 'dernier appel ' . $e(Helium\Text::moment($site['last_call_at'], time())) ?></span>
+        <?php endif ?>
     </div>
 
     <nav class="periods" aria-label="Période">
@@ -81,8 +102,8 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
     <?php endif ?>
 
     <dl class="tiles">
-        <?php foreach ($metrics as $metric => $label): ?>
-            <div class="<?= $metric ?>">
+        <?php foreach ($tiles as $metric => $label): ?>
+            <div<?= isset($metrics[$metric]) ? " class=\"$metric\"" : '' ?>>
                 <dt><?= $e($label) ?></dt>
                 <dd><?= $number($totals[$metric]) ?></dd>
                 <dd class="change"><?php if ($previous[$metric] > 0):
@@ -104,13 +125,12 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
 
     <figure class="chart">
         <div class="plot" tabindex="0" role="img" data-chart="series"
-             aria-label="Visiteurs et <?= $e(mb_strtolower($metrics['views'])) ?> dans le temps. Valeurs dans le tableau ci-dessous.">
+             aria-label="<?= $e(implode(' et ', $metrics)) ?> dans le temps. Valeurs dans le tableau ci-dessous.">
             <span class="scale"><?= $number($chart->max) ?></span>
             <span class="scale middle"><?= $number(intdiv($chart->max, 2)) ?></span>
             <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
                 <path class="grid" d="M0 0H1000M0 50H1000M0 100H1000"/>
-                <path class="views" d="<?= $chart->path('views') ?>"/>
-                <path class="visitors" d="<?= $chart->path('visitors') ?>"/>
+                <?php foreach (array_reverse(array_keys($metrics)) as $metric): ?><path class="<?= $metric ?>" d="<?= $chart->path($metric) ?>"/><?php endforeach ?>
             </svg>
             <div class="cursor" hidden></div>
             <output class="tooltip" hidden></output>
@@ -122,7 +142,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
                 <thead><tr><th>Date</th><?php foreach ($metrics as $label): ?><th><?= $e($label) ?></th><?php endforeach ?></tr></thead>
                 <tbody>
                 <?php foreach ($series as $point): ?>
-                    <tr><th><?= $e($point['label']) ?></th><td><?= $number($point['visitors']) ?></td><td><?= $number($point['views']) ?></td></tr>
+                    <tr><th><?= $e($point['label']) ?></th><?php foreach ($metrics as $metric => $label): ?><td><?= $number($point[$metric]) ?></td><?php endforeach ?></tr>
                 <?php endforeach ?>
                 </tbody>
             </table>
@@ -131,9 +151,9 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
 
     <div class="panels">
         <?php foreach ($panels as $name => $rows): ?>
-            <?php if ($rows === [] && in_array($name, ['Pages en erreur', 'Variantes', 'Campagnes', ...$clicked], true)) { continue; } ?>
+            <?php if ($rows === [] && in_array($name, ['Pages en erreur', 'Variantes', 'Campagnes', ...$clicked, ...$called], true)) { continue; } ?>
             <section>
-                <h2><?= $e($name) ?> <small><?= in_array($name, $clicked, true) ? 'Visiteurs concernés' : 'Visiteurs' ?></small></h2>
+                <h2><?= $e($name) ?> <small><?= match (true) { in_array($name, $called, true) => 'Appels', in_array($name, $clicked, true) => 'Visiteurs concernés', default => 'Visiteurs' } ?></small></h2>
                 <?php if ($rows === []): ?><p class="empty">Aucune donnée sur cette période.</p><?php endif ?>
                 <?php
                 $highest = max([1, ...array_column($rows, 'count')]);
@@ -168,7 +188,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
                     </ul>
                 <?php endforeach ?>
                 <?php if (count($rows) > 8): ?></details><?php endif ?>
-                <?php if ($name === 'Pays'): ?><small><a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></small><?php endif ?>
+                <?php if (in_array($name, ['Pays', 'Pays appelants'], true)): ?><small><a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></small><?php endif ?>
             </section>
         <?php endforeach ?>
     </div>
@@ -177,8 +197,9 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . "/export?period=$period->key") ?>">Exporter cette période (CSV)</a>
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/export?period=all') ?>">Exporter tout l’historique (CSV)</a>
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/backup') ?>">Sauvegarder ce site</a>
+        <a class="button quiet" href="<?= $e("$base/integration?" . http_build_query(['site' => $site['code']])) ?>">Intégration</a>
     </p>
     <?php endif ?>
     <?php if ($ignoresErrors): ?><p class="note">Les pages en erreur ne sont pas comptées, sauf dans leur propre liste. Un visiteur arrivé sur l’une d’elles ne l’est donc pas non plus, même s’il a ensuite vu une autre page. Les pages par visite et le taux de rebond portent, eux, sur toutes les pages.</p><?php endif ?>
-    <p class="note">Le taux de rebond est la part des visiteurs qui n’ont vu qu’une page. Un visiteur qui revient un autre jour, ou après 8 h sans activité, est compté à nouveau : Helium ne le reconnaît pas, c’est voulu.<?= $site === null ? ' Pour la même raison, une personne qui visite deux de vos sites compte deux fois.' : '' ?></p>
+    <?php if (!$isService): ?><p class="note">Le taux de rebond est la part des visiteurs qui n’ont vu qu’une page. Un visiteur qui revient un autre jour, ou après 8 h sans activité, est compté à nouveau : Helium ne le reconnaît pas, c’est voulu.<?= $site === null ? ' Pour la même raison, une personne qui visite deux de vos sites compte deux fois.' : '' ?></p><?php endif ?>
 </main>

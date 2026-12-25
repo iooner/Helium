@@ -61,6 +61,18 @@ final class References
         return $name === '' ? null : $this->id('campaigns', ['site_id' => $siteId, 'name' => $name]);
     }
 
+    public function program(int $siteId, string $name): int
+    {
+        return $this->id('programs', ['site_id' => $siteId, 'name' => $name]);
+    }
+
+    /** Faux pour un programme inconnu quand le site en a déjà trop. */
+    public function hasRoomForProgram(int $siteId, string $name, int $max): bool
+    {
+        return $this->run('SELECT 1 FROM programs WHERE site_id = ? AND name = ?', [$siteId, $name]) !== false
+            || $this->run('SELECT COUNT(*) FROM programs WHERE site_id = ?', [$siteId]) < $max;
+    }
+
     /**
      * @param 'browsers'|'systems' $table
      * @param array{string, string}|null $software nom et version

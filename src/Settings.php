@@ -38,11 +38,28 @@ final readonly class Settings
     /** Jeton secret de l'adresse cron, créé à la première lecture. */
     public function cronToken(): string
     {
+        return $this->secret('cron_token');
+    }
+
+    /** Secret dont dérivent les clés d'appel des sites. */
+    public function callSecret(): string
+    {
+        return $this->secret('call_secret');
+    }
+
+    private function secret(string $name): string
+    {
+        return $this->get($name) ?? $this->createSecret($name);
+    }
+
+    private function createSecret(string $name): string
+    {
+        // Deux requêtes simultanées : la première insertion gagne, les deux relisent.
         $this->db->run(
             'INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING',
-            ['cron_token', bin2hex(random_bytes(16))],
+            [$name, bin2hex(random_bytes(16))],
         );
 
-        return $this->get('cron_token');
+        return $this->get($name);
     }
 }

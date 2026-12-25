@@ -18,6 +18,9 @@ final class HttpTest extends TestCase
     private App $app;
     private string $cookie = '';
 
+    /** @var array<string, string|null> */
+    private array $config;
+
     /** @var resource */
     private $server;
 
@@ -25,10 +28,17 @@ final class HttpTest extends TestCase
     {
         $this->directory = sys_get_temp_dir() . '/helium-' . bin2hex(random_bytes(6));
         mkdir($this->directory);
-        $dsn = "sqlite:$this->directory/test.sqlite";
-        file_put_contents("$this->directory/config.php", '<?php return ' . var_export(['dsn' => $dsn], true) . ';');
+        $this->config = [
+            'dsn' => getenv('HELIUM_TEST_DSN') ?: "sqlite:$this->directory/test.sqlite",
+            'db_user' => getenv('HELIUM_TEST_USER') ?: null,
+            'db_password' => getenv('HELIUM_TEST_PASSWORD') ?: null,
+        ];
+        $this->configure([]);
 
-        $this->app = new App(new Config($dsn));
+        $this->app = new App(new Config($this->config['dsn'], $this->config['db_user'], $this->config['db_password']));
+        if ($this->app->db->driver === 'pgsql') {
+            $this->app->db->exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public');
+        }
 
         $socket = stream_socket_server('tcp://127.0.0.1:0');
         $this->address = stream_socket_get_name($socket, false);
@@ -72,6 +82,132 @@ final class HttpTest extends TestCase
         self::assertSame(['/beacon', '/pixel'], $paths);
     }
 
+    /** Appel fait par un serveur avant la version 29, sans clé : il doit rester compté comme une visite. */
+    public function testServerCanStillSendAnOrdinaryHit(): void
+    {
+        $this->addSite();
+        $context = stream_context_create(['http' => ['header' => ['User-Agent: SpaceAPI/1.0', 'Origin: https://example.org']]]);
+        file_get_contents("http://$this->address/c?p=/&t=SpaceAPI", false, $context);
+        self::assertSame(1, $this->app->db->value('SELECT COUNT(*) FROM hits'));
+    }
+
+    public function testCallNeedsTheKeyInAHeader(): void
+    {
+        $this->addSite();
+        $key = $this->app->calls()->key('example.org');
+        [$status, $headers, $body] = $this->request('GET', '/call?site=example.org&path=/v1', '', ["X-Helium-Key: $key"]);
+        self::assertSame([204, ''], [$status, $body]);
+        self::assertStringContainsString('no-store', $headers);
+        self::assertStringNotContainsStringIgnoringCase('Set-Cookie', $headers);
+
+        $refused = $this->request('GET', '/call?site=example.org&path=/v1', '', ['X-Helium-Key: faux']);
+        self::assertSame(403, $refused[0]);
+        self::assertSame($refused[2], $this->request('GET', '/call?site=inconnu.org', '', ["X-Helium-Key: $key"])[2]);
+        self::assertSame(403, $this->request('GET', "/call?site=example.org&key=$key")[0]);
+        self::assertSame(403, $this->request('GET', '/call?site[]=example.org')[0]);
+        self::assertSame(1, (int) $this->app->db->value('SELECT SUM(total) FROM hit_counts'));
+    }
+
+    public function testThreeIntegrationsAreOffered(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $key = $this->app->calls()->key('example.org');
+        $home = html_entity_decode($this->request('GET', '/')[2]);
+        self::assertStringContainsString("<script defer src=\"http://$this->address/s.js\"></script>", $home);
+        self::assertStringContainsString("<noscript><img src=\"http://$this->address/c\"", $home);
+        self::assertStringNotContainsString($key, $home);
+
+        [$status, , $page] = $this->request('GET', '/integration?site=example.org');
+        self::assertSame(200, $status);
+        self::assertSame(404, $this->request('GET', '/integration?site=inconnu.org')[0]);
+
+        // Le code proposé est exécuté tel quel.
+        self::assertSame(1, preg_match('~<code id="php"[^>]*>(.*?)</code>~s', $page, $matches));
+        $file = "$this->directory/api.php";
+        file_put_contents($file, "<?php\n\ndeclare(strict_types=1);\n\nnamespace Api;\n\n"
+            . html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5) . "\n\necho '{}';\n");
+        $agents = [
+            'curl/8.5.0' => 'curl 8',
+            'HomeAssistant/2026.12.1 aiohttp/3.13 Python/3.13' => 'HomeAssistant 2026',
+            'python-requests/2.32.3' => 'python-requests 2',
+            'Mastodon/4.5.0 (http.rb/5.3; +https://social.example.org/)' => 'Mastodon 4',
+            'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0' => 'Firefox 140',
+            'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0' => 'Edge 140',
+            'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15' => 'Safari 26',
+            'Mozilla/5.0 AppleWebKit/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/140.0.0.0' => 'Googlebot 2',
+            'Appli/20261225' => 'Appli',
+            'undici' => 'undici',
+            '' => 'Inconnu',
+            'moi@example.org' => 'Inconnu',
+            'https://example.org/robot' => 'Inconnu',
+            '3f2504e0-4f89-11d3-9a0c-0305e82c3301' => 'Inconnu',
+        ];
+        $expected = [];
+        foreach ($agents as $agent => $program) {
+            $output = [];
+            exec('REQUEST_URI=' . escapeshellarg('/v1/etat?x=1') . ' HTTP_CF_IPCOUNTRY=BE HTTP_USER_AGENT=' . escapeshellarg($agent)
+                . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file) . ' 2>&1', $output);
+            self::assertSame(['{}'], $output);
+            $expected[$program] = ($expected[$program] ?? 0) + 1;
+        }
+        $programs = $this->app->db->run(
+            'SELECT p.name, SUM(s.uniques) FROM program_stats s JOIN programs p ON p.id = s.program_id GROUP BY p.name',
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+        self::assertEqualsCanonicalizing($expected, array_map(intval(...), $programs));
+        self::assertEqualsCanonicalizing(array_keys($expected), array_keys($programs));
+        self::assertSame(
+            [['path' => '/v1/etat', 'total' => count($agents)]],
+            $this->app->db->run('SELECT p.path, c.total FROM hit_counts c JOIN paths p ON p.id = c.path_id')->fetchAll(),
+        );
+
+        // Sans Cloudflare, l'IP part dans un en-tête, et n'est ni enregistrée ni journalisée.
+        $this->app->db->run("INSERT INTO geo_ranges (ip_from, ip_to, country) VALUES ('0', 'f', 'NL')");
+        exec('REMOTE_ADDR=203.0.113.7 HTTP_USER_AGENT=curl/8 ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($file) . ' 2>&1');
+        self::assertSame(1, (int) $this->app->db->value("SELECT SUM(uniques) FROM location_stats WHERE country = 'NL'"));
+        self::assertStringNotContainsString('203.0.113.7', file_get_contents("$this->directory/server.log"));
+        $this->app->db->run("DELETE FROM hit_counts WHERE path_id = (SELECT id FROM paths WHERE path = '/')");
+
+        // Sans aucune visite, le site n'affiche que ses appels.
+        $body = $this->request('GET', '/site/example.org')[2];
+        self::assertStringContainsString('Appels', $body);
+        self::assertStringContainsString('HomeAssistant 2026', $body);
+        self::assertStringContainsString('Belgique', $body);
+        self::assertStringNotContainsString('Visiteurs', $body);
+        self::assertStringNotContainsString('en ce moment', $body);
+        self::assertStringContainsString('Service, dernier appel aujourd’hui à', $body);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('<h2>Services</h2>', $home);
+        self::assertStringNotContainsString('id="ranking"', $home);
+
+        // La commande curl aussi, telle quelle.
+        self::assertSame(1, preg_match('~<code id="curl"[^>]*>(.*?)</code>~s', $page, $matches));
+        exec(html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5) . ' 2>&1', $output, $code);
+        self::assertSame([['{}'], 0], [$output, $code]);
+        self::assertSame(1, $this->app->db->value("SELECT c.total FROM hit_counts c JOIN paths p ON p.id = c.path_id WHERE p.path = '/'"));
+        self::assertSame(200, $this->request('GET', '/site/example.org?path=' . $this->app->db->value('SELECT MIN(id) FROM paths'))[0]);
+        self::assertSame(200, $this->request('GET', '/all')[0]);
+    }
+
+    public function testServiceIsAddedAndOpensItsCode(): void
+    {
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $location = $this->location($this->submit('/', '/sites', ['domain' => 'https://api.example.org/v1', 'service' => '1']));
+        self::assertSame('/integration?site=api.example.org', $location);
+        self::assertStringContainsString($this->app->calls()->key('api.example.org'), $this->request('GET', $location)[2]);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('<td>Aucun</td>', $home);
+        self::assertStringNotContainsString('id="ranking"', $home);
+        self::assertStringContainsString('Service, aucun appel', $this->request('GET', '/site/api.example.org')[2]);
+
+        self::assertSame('/', $this->location($this->submit('/', '/sites', ['domain' => 'api.example.org', 'service' => '1'])));
+        self::assertStringContainsString('déjà suivi', $this->request('GET', '/')[2]);
+
+        // Une visite le range parmi les sites.
+        $this->request('GET', '/c?p=/', '', ['Origin: https://api.example.org']);
+        self::assertStringContainsString('id="ranking"', $this->request('GET', '/')[2]);
+    }
+
     public function testInvalidBytesAreHarmless(): void
     {
         $this->addSite();
@@ -95,7 +231,9 @@ final class HttpTest extends TestCase
 
     public function testErrorsRevealNothing(): void
     {
-        file_put_contents("$this->directory/test.sqlite", str_repeat('pas une base ', 100));
+        $file = "$this->directory/abimee.sqlite";
+        file_put_contents($file, str_repeat('pas une base ', 100));
+        $this->configure(['dsn' => "sqlite:$file"]);
         [$status, , $body] = $this->request('POST', '/c', 'p=/', ['Origin: https://example.org']);
         self::assertSame([500, "Erreur interne\n"], [$status, $body]);
     }
@@ -203,11 +341,7 @@ final class HttpTest extends TestCase
         self::assertStringNotContainsString('mailto:', $body);
         self::assertStringContainsString('responsable du site', $body);
 
-        file_put_contents("$this->directory/config.php", '<?php return ' . var_export([
-            'dsn' => $this->app->config->dsn,
-            'contact' => 'contact@example.org',
-            'hosting' => 'Chez <Exemple>.',
-        ], true) . ';');
+        $this->configure(['contact' => 'contact@example.org', 'hosting' => 'Chez <Exemple>.']);
         $body = $this->request('GET', '/vie-privee')[2];
         self::assertStringContainsString('mailto:contact@example.org', $body);
         self::assertStringContainsString('Chez &lt;Exemple&gt;.', $body);
@@ -332,13 +466,19 @@ final class HttpTest extends TestCase
         $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         $this->cookie = '';
-        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup'] as $path) {
+        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup', '/integration?site=example.org'] as $path) {
             self::assertSame('/', $this->location($this->request('GET', $path)));
         }
         foreach (['/sites', '/sites/delete', '/geoip', '/logout', '/account', '/restore', '/', '/all', '/site/example.org'] as $path) {
             self::assertSame('/', $this->location($this->request('POST', $path, 'id=1')));
         }
         self::assertNotNull($this->app->sites->findByDomain('example.org'));
+    }
+
+    /** @param array<string, string> $options réglages ajoutés à ceux de la base de test */
+    private function configure(array $options): void
+    {
+        file_put_contents("$this->directory/config.php", '<?php return ' . var_export($options + $this->config, true) . ';');
     }
 
     private function addSite(): void

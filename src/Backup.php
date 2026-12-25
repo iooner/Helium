@@ -12,7 +12,8 @@ namespace Helium;
  */
 final readonly class Backup
 {
-    private const int VERSION = 1;
+    /** 2 : programmes des appels. */
+    private const int VERSION = 2;
 
     private const int MAX_LINE = 1_048_576;
 
@@ -37,6 +38,7 @@ final readonly class Backup
         'location_stats' => ['country', null],
         'language_stats' => ['language', null],
         'size_stats' => ['width', null],
+        'program_stats' => ['program_id', 'programs'],
     ];
 
     public function __construct(private Database $db, private Sites $sites)
@@ -50,8 +52,10 @@ final readonly class Backup
     public function create(?int $siteId, int $now): string
     {
         return $this->db->transaction(function () use ($siteId, $now): string {
-            // Bloque l'agrégation : aucun total ne peut désigner une page créée après leur lecture.
-            $this->lock();
+            if ($this->db->driver === 'pgsql') {
+                // Une seule image de la base : aucun total ne peut désigner une page créée après leur lecture.
+                $this->db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            }
             $gzip = deflate_init(ZLIB_ENCODING_GZIP);
             $file = '';
             $count = 0;
@@ -82,7 +86,9 @@ final readonly class Backup
                 yield from $this->rows($table, "SELECT id, $name, $detail FROM $table
                                                 WHERE id IN (SELECT $column FROM $stats WHERE site_id = ?) ORDER BY id", $id);
             }
-            yield from $this->rows('campaigns', 'SELECT id, name FROM campaigns WHERE site_id = ? ORDER BY id', $id);
+            foreach (['campaigns', 'programs'] as $table) {
+                yield from $this->rows($table, "SELECT id, name FROM $table WHERE site_id = ? ORDER BY id", $id);
+            }
             yield from $this->rows('hit_counts', 'SELECT hour, path_id, total, uniques, page_uniques, entries, engaged
                                                   FROM hit_counts WHERE site_id = ? ORDER BY hour, path_id', $id);
             foreach (self::DAILY as $table => [$column]) {
@@ -116,13 +122,16 @@ final readonly class Backup
         $file = @gzopen($path, 'rb') ?: throw self::invalid();
         try {
             return $this->db->transaction(function () use ($file, $now): string {
-                $this->lock();
+                if ($this->db->driver === 'pgsql') {
+                    // Personne d'autre ne compte pendant ce temps : un jour absent le reste jusqu'à son ajout.
+                    $this->db->exec('LOCK TABLE hit_counts IN SHARE ROW EXCLUSIVE MODE');
+                }
                 $lines = self::read($file);
                 $header = $lines->current();
                 if (($header[0] ?? null) !== 'helium') {
                     throw self::invalid();
                 }
-                if (($header[1] ?? null) !== self::VERSION) {
+                if (self::number($header[1] ?? null, 1) > self::VERSION) {
                     throw new \InvalidArgumentException('Cette sauvegarde vient d’une version plus récente de Helium. Mettez d’abord celui-ci à jour.');
                 }
                 $lines->next();
@@ -179,6 +188,10 @@ final readonly class Backup
         foreach (self::take($lines, 'campaigns', 2) as [$id, $name]) {
             $ids['campaigns'][self::number($id)] = $references->campaign($siteId, self::text($name)) ?? throw self::invalid();
         }
+        $ids['programs'] = [];
+        foreach (self::take($lines, 'programs', 2) as [$id, $name]) {
+            $ids['programs'][self::number($id)] = $references->program($siteId, self::text($name));
+        }
 
         $known = [];
         foreach ($this->db->run('SELECT DISTINCT hour FROM hit_counts WHERE site_id = ?', [$siteId])->fetchAll(\PDO::FETCH_COLUMN) as $hour) {
@@ -199,6 +212,7 @@ final readonly class Backup
                 'ON CONFLICT DO NOTHING',
             );
         }
+        $this->sites->refreshLastCall($siteId);
 
         return $days;
     }
@@ -284,11 +298,6 @@ final readonly class Backup
                 yield $row;
             }
         }
-    }
-
-    private function lock(): void
-    {
-        $this->db->run("UPDATE jobs SET ran_at = ran_at WHERE name = 'aggregate'");
     }
 
     /** @param list<mixed> $line */

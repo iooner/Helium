@@ -31,7 +31,7 @@ CREATE TABLE sites (
     created_at BIGINT NOT NULL
 );
 
--- Réglages internes de l'installation : cron_token, geoip_edition.
+-- Réglages internes de l'installation : cron_token, call_secret, geoip_edition, ignore_errors.
 CREATE TABLE settings (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -46,7 +46,7 @@ CREATE INDEX login_failures_source ON login_failures (source);
 
 -- Références dédoublonnées
 
--- is_event : valeur de PathKind (page, événement, lien sortant, téléchargement).
+-- is_event : valeur de PathKind (page, événement, lien sortant, téléchargement, appel).
 -- status : dernier code HTTP connu de la page, 0 s'il est inconnu.
 -- base_id : page (/) dont cette adresse est une variante, par ses paramètres ou son ancre (/?page=2, /#lieu).
 CREATE TABLE paths (

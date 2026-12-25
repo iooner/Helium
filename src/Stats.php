@@ -20,6 +20,12 @@ final readonly class Stats
         'languages' => ['language_stats', '', 's.language', 'Langue'],
     ];
 
+    /** Mêmes colonnes, pour les appels. */
+    public const array CALLERS = [
+        'programs' => ['program_stats', 'JOIN programs l ON l.id = s.program_id', 'l.name', 'Programme appelant'],
+        'countries' => ['location_stats', '', 's.country', 'Pays appelant'],
+    ];
+
     /** @var array{id: int, path: string, is_event: int, status: int, base_id: int|null}|null page ou événement filtré */
     public ?array $filter;
 
@@ -105,6 +111,12 @@ final readonly class Stats
         ];
     }
 
+    /** Appels d'un service : ni pages vues, ni visiteurs. */
+    public function calls(bool $previous = false): int
+    {
+        return (int) array_sum(array_column($this->hours($previous ? $this->period->previous() : $this->period), 'calls'));
+    }
+
     /**
      * Moyenne sur tout le site, pages en erreur comprises : les totaux ne disent pas quels visiteurs les ont vues.
      *
@@ -137,17 +149,18 @@ final readonly class Stats
         return $row['entries'] > 0 ? max(0, 100 - 100 * $row['engaged'] / $row['entries']) : null;
     }
 
-    /** @return list<array{label: string, views: int, visitors: int}> */
+    /** @return list<array{label: string, views: int, visitors: int, calls: int}> */
     public function series(): array
     {
         $series = [];
         foreach ($this->period->buckets() as $key => $label) {
-            $series[$key] = ['label' => $label, 'views' => 0, 'visitors' => 0];
+            $series[$key] = ['label' => $label, 'views' => 0, 'visitors' => 0, 'calls' => 0];
         }
         foreach ($this->hours($this->period) as $row) {
             $key = $this->period->bucket($row['hour']);
             $series[$key]['views'] += (int) $row['views'];
             $series[$key]['visitors'] += (int) $row['visitors'];
+            $series[$key]['calls'] += (int) $row['calls'];
         }
 
         return array_values($series);
@@ -196,7 +209,10 @@ final readonly class Stats
     /** @return list<array{id: int, label: string, title: string, status: int, code: string, domain: string, count: int}> */
     public function events(PathKind $kind = PathKind::Event): array
     {
-        return $this->paths('JOIN paths l ON l.id = p.id', 'c.uniques', "p.is_event = $kind->value");
+        // Un appel n'a pas de visiteur.
+        $count = $kind === PathKind::Call ? 'c.total' : 'c.uniques';
+
+        return $this->paths('JOIN paths l ON l.id = p.id', $count, "p.is_event = $kind->value");
     }
 
     /**
@@ -224,13 +240,38 @@ final readonly class Stats
      */
     public function top(string $dimension): array
     {
-        [$table, $join, $label] = self::DIMENSIONS[$dimension];
-        $visitors = $this->visitors('s');
+        return $this->distribution($dimension, self::DIMENSIONS[$dimension], $this->visitors('s'), $this->errorFilter('s.path_id'));
+    }
+
+    /**
+     * Appels répartis par programme ou par pays.
+     *
+     * @param 'programs'|'countries' $dimension
+     * @return list<array{label: string, count: int}>
+     */
+    public function callers(string $dimension): array
+    {
+        return $this->distribution($dimension, self::CALLERS[$dimension], 's.uniques', self::onlyCalls());
+    }
+
+    /** Condition qui ne garde que les appels, dans les tables qui comptent aussi des visiteurs. */
+    public static function onlyCalls(): string
+    {
+        return 'AND s.path_id IN (SELECT id FROM paths WHERE is_event = ' . PathKind::Call->value . ')';
+    }
+
+    /**
+     * @param array{string, string, string, string} $source voir DIMENSIONS
+     * @return list<array{label: string, count: int}>
+     */
+    private function distribution(string $dimension, array $source, string $count, string $where): array
+    {
+        [$table, $join, $label] = $source;
         [$filter, $params] = $this->condition('s');
         $rows = $this->db->run(
-            "SELECT $label AS label, SUM($visitors) AS count FROM $table s $join
-             WHERE s.{$this->sites()} AND s.day >= ? AND s.day <= ? $filter {$this->errorFilter('s.path_id')}
-             GROUP BY $label HAVING SUM($visitors) > 0 ORDER BY count DESC, label LIMIT " . self::LIMIT,
+            "SELECT $label AS label, SUM($count) AS count FROM $table s $join
+             WHERE s.{$this->sites()} AND s.day >= ? AND s.day <= ? $filter $where
+             GROUP BY $label HAVING SUM($count) > 0 ORDER BY count DESC, label LIMIT " . self::LIMIT,
             [
                 $this->period->from->format('Y-m-d'), $this->period->to->format('Y-m-d'),
                 ...$params,
@@ -268,7 +309,7 @@ final readonly class Stats
         return $value;
     }
 
-    /** @return list<array{hour: int, views: int|string, visitors: int|string}> */
+    /** @return list<array{hour: int, views: int|string, visitors: int|string, calls: int|string}> */
     private function hours(Period $period): array
     {
         $views = $this->filter === null ? 'CASE WHEN p.is_event = 0 THEN c.total ELSE 0 END' : 'c.total';
@@ -276,7 +317,8 @@ final readonly class Stats
         [$filter, $params] = $this->condition('c');
 
         return $this->db->run(
-            "SELECT c.hour, SUM($views) AS views, SUM($visitors) AS visitors
+            "SELECT c.hour, SUM($views) AS views, SUM($visitors) AS visitors,
+                    SUM(CASE WHEN p.is_event = " . PathKind::Call->value . " THEN c.total ELSE 0 END) AS calls
              FROM hit_counts c JOIN paths p ON p.id = c.path_id
              WHERE c.{$this->sites()} AND c.hour >= ? AND c.hour <= ? $filter {$this->errorFilter('c.path_id')} GROUP BY c.hour",
             [...self::bounds($period), ...$params],

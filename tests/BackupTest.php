@@ -149,7 +149,7 @@ final class BackupTest extends DatabaseTestCase
             self::assertNull($this->app->sites->findByDomain('example.org'), $case);
         }
 
-        file_put_contents($this->file, $swap('/"helium",1/', '"helium",2'));
+        file_put_contents($this->file, $swap('/"helium",2/', '"helium",3'));
         $this->expectExceptionMessage('version plus récente');
         $this->restore();
     }

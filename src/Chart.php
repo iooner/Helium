@@ -9,10 +9,13 @@ final readonly class Chart
 {
     public int $max;
 
-    /** @param list<array{label: string, views: int, visitors: int}> $series */
-    public function __construct(private array $series)
+    /**
+     * @param list<array<string, int|string>> $series
+     * @param list<string> $metrics valeurs tracées
+     */
+    public function __construct(private array $series, array $metrics = ['visitors', 'views'])
     {
-        $this->max = self::ceiling(max(2, ...array_column($series, 'views'), ...array_column($series, 'visitors')));
+        $this->max = self::ceiling(max(2, ...array_merge(...array_map(static fn (string $metric): array => array_column($series, $metric), $metrics))));
     }
 
     public function path(string $metric): string

@@ -291,6 +291,9 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 
 ### Priorité moyenne
 
+- [ ] Filtre des sites et services par domaine principal, avec tous ses sous-domaines
+- [ ] Étiquettes (tags) sur les sites et services
+- [ ] Filtre par étiquette
 - [ ] Vue de toutes les pages avec leur courbe, filtre par adresse
 - [ ] Lien public en lecture seule
 - [ ] Interface en anglais

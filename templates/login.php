@@ -1,4 +1,4 @@
-<main class="narrow">
+<main class="access">
     <h1 class="logo">Helium</h1>
     <?php if ($error): ?><p class="notice error" role="alert"><?= $e($error) ?></p><?php endif ?>
     <form method="post">

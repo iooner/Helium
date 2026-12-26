@@ -12,12 +12,14 @@
   const rate = document.getElementById('rate')
   const pause = document.getElementById('pause')
   const open = document.getElementById('open')
-  const boxes = [...main.querySelectorAll('#sources input')]
+  const boxes = [...main.querySelectorAll('#sources ul input')]
+  const kinds = [...main.querySelectorAll('#kinds input')]
   const still = matchMedia('(prefers-reduced-motion: reduce)')
 
   let saved = {}
   try { saved = JSON.parse(localStorage.getItem('cascade')) ?? {} } catch {}
   const off = new Set(Array.isArray(saved.off) ? saved.off.filter(site => boxes.some(box => box.value === site)) : [])
+  let kind = kinds.some(input => input.value === saved.kind) ? saved.kind : ''
   let isOpen = saved.isOpen ?? matchMedia('(min-width: 48rem)').matches
   let isPaused = false
   let isLoaded = false
@@ -29,7 +31,7 @@
   let seen = new Set()
 
   const save = () => {
-    try { localStorage.setItem('cascade', JSON.stringify({ off: [...off], isOpen })) } catch {}
+    try { localStorage.setItem('cascade', JSON.stringify({ off: [...off], kind, isOpen })) } catch {}
   }
 
   const element = (tag, className, text) => {
@@ -38,6 +40,9 @@
     if (text !== undefined) node.textContent = text
     return node
   }
+
+  const isKind = row => kind === '' || row.isCall === (kind === 'call')
+  const isShown = row => !off.has(row.site) && isKind(row)
 
   const line = row => {
     const tr = element('tr')
@@ -68,21 +73,21 @@
     if (state.textContent !== text) state.textContent = text
     state.parentElement.classList.toggle('off', isPaused || isLost)
     rate.textContent = isPaused || isLost ? '' : `· ${minute} par minute`
-    const held = queue.filter(row => !off.has(row.site)).length
+    const held = queue.filter(isShown).length
     pause.textContent = !isPaused ? 'Pause' : held ? `Reprendre (${held})` : 'Reprendre'
   }
 
   const render = () => {
-    const rows = shown.filter(row => !off.has(row.site)).slice(0, VISIBLE)
+    const rows = shown.filter(isShown).slice(0, VISIBLE)
     body.replaceChildren(...rows.map(line))
     stream.hidden = rows.length === 0
     stream.classList.toggle('long', rows.length > 12)
     waiting.hidden = rows.length > 0
-    waiting.textContent = boxes.length && off.size === boxes.length ? 'Choisissez au moins un site ou un service.'
+    waiting.textContent = boxes.length && off.size === boxes.length ? 'Choisissez au moins un domaine.'
       : isLoaded ? 'En attente du prochain passage…' : 'Chargement…'
 
     const count = boxes.length - off.size
-    open.firstElementChild.textContent = count === 1 ? boxes.find(box => !off.has(box.value)).value : `Sites et services : ${count} sur ${boxes.length}`
+    open.firstElementChild.textContent = count === 1 ? boxes.find(box => !off.has(box.value)).value : `Domaines : ${count} sur ${boxes.length}`
     open.setAttribute('aria-expanded', isOpen)
     main.classList.toggle('shut', !isOpen)
     for (const box of boxes) {
@@ -90,16 +95,11 @@
       const isAlone = count === 1 && !off.has(box.value)
       const only = item.querySelector('[data-only]')
       box.checked = !off.has(box.value)
-      item.querySelector('b').textContent = shown.reduce((sum, row) => sum + (row.site === box.value ? row.times : 0), 0)
+      item.querySelector('b').textContent = shown.reduce((sum, row) => sum + (row.site === box.value && isKind(row) ? row.times : 0), 0)
       only.textContent = isAlone ? 'Tous' : 'Seul'
       only.setAttribute('aria-label', isAlone ? 'Tout afficher' : `Afficher seulement ${box.value}`)
     }
-    for (const group of main.querySelectorAll('.group')) {
-      const button = group.querySelector('[data-all]')
-      const isAll = !group.querySelector('input:not(:checked)')
-      button.textContent = isAll ? 'Aucun' : 'Tous'
-      button.setAttribute('aria-label', `${group.dataset.name} : ${isAll ? 'aucun' : 'tous'}`)
-    }
+    for (const input of kinds) input.checked = input.value === kind
     status()
   }
 
@@ -125,7 +125,7 @@
       const row = queue.shift()
       add(row)
       render()
-      if (!off.has(row.site)) fall()
+      if (isShown(row)) fall()
       delay = Math.max(100, Math.min(900, EVERY * .8 / (queue.length + 1)))
     }
     setTimeout(drop, delay)
@@ -176,7 +176,11 @@
     save()
     render()
   }
-  main.addEventListener('change', event => choose(() => event.target.checked ? off.delete(event.target.value) : off.add(event.target.value)))
+  main.addEventListener('change', ({ target }) => choose(() => {
+    if (kinds.includes(target)) kind = target.value
+    else if (target.checked) off.delete(target.value)
+    else off.add(target.value)
+  }))
   main.addEventListener('click', event => {
     const button = event.target.closest('button')
     if (!button) return
@@ -189,10 +193,6 @@
       render()
     } else if (button === open) {
       choose(() => { isOpen = !isOpen })
-    } else if ('all' in button.dataset) {
-      const group = [...button.closest('.group').querySelectorAll('input')]
-      const isAll = group.every(box => box.checked)
-      choose(() => group.forEach(box => isAll ? off.add(box.value) : off.delete(box.value)))
     } else {
       const site = button.closest('li').querySelector('input').value
       const isAlone = off.size === boxes.length - 1 && !off.has(site)

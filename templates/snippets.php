@@ -1,4 +1,4 @@
-<?php /* Script et image de secours, communs à l'accueil et à la page Intégration. */ ?>
+<?php /* Script et image de secours d'un site, sur la page Intégration. */ ?>
 <?php $snippets = [
     'script' => ['Script', 'Le moyen habituel, le même pour tous vos sites. À coller avant <code>&lt;/head&gt;</code>.', "<script defer src=\"$url/s.js\"></script>"],
     'pixel' => ['Image de secours', 'Facultative, en plus du script. À coller avant <code>&lt;/body&gt;</code> pour compter aussi les visiteurs sans JavaScript.',

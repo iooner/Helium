@@ -32,7 +32,7 @@ final readonly class Stats
     private bool $ignoresErrors;
 
     /**
-     * @param int|null $siteId null pour additionner tous les sites
+     * @param int|null $siteId null pour additionner tous les sites de la liste
      * @param bool $ignoresErrors ne compte pas les adresses dont le dernier code HTTP est une erreur
      */
     public function __construct(
@@ -69,7 +69,7 @@ final readonly class Stats
     /** Condition sur la colonne site_id. La sous-requête garde l'usage des index, qui commencent par elle. */
     private function sites(): string
     {
-        return $this->siteId === null ? 'site_id IN (SELECT id FROM sites)' : "site_id = $this->siteId";
+        return $this->siteId === null ? 'site_id IN (SELECT id FROM sites WHERE is_listed = 1)' : "site_id = $this->siteId";
     }
 
     /** Vrai si le filtre porte sur une page et toutes ses variantes. */

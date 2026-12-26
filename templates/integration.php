@@ -57,43 +57,58 @@ if ($key !== null) {
         '{site}' => escapeshellarg("site=$site[domain]"),
     ]);
 }
+$called = $site['last_call_at'] === null ? null : $e(Helium\Text::moment($site['last_call_at'], time()));
+$live = '';
 ?>
-<main>
-    <h1>Intégration</h1>
-    <p>Codes de <strong><?= $e($site['domain']) ?></strong>, <?= $isSite ? $key === null ? 'suivi comme site' : 'suivi comme site et comme service' : 'suivi comme service' ?>.</p>
-    <?php if ($isSite): ?>
-    <section>
-        <h2>Site</h2>
-        <?php require __DIR__ . '/snippets.php' ?>
-    </section>
+<main class="stack">
+    <?php require __DIR__ . '/domain.php' ?>
+    <?php if ($uses['site']): ?>
+        <section class="card">
+            <div class="title"><h2>Visites</h2><span class="state<?= $hasVisits ? '' : ' off' ?>"><?= $hasVisits ? 'Installé, visites reçues' : 'En attente de la première visite' ?></span></div>
+            <p>Collez ce script dans toutes les pages, avant <code>&lt;/head&gt;</code>. Il est le même pour tous vos sites.</p>
+            <?= $snippet('script', "<script defer src=\"$url/s.js\"></script>") ?>
+            <details>
+                <summary>Compter aussi les visiteurs sans JavaScript</summary>
+                <p>Facultatif, en plus du script. À coller avant <code>&lt;/body&gt;</code>.</p>
+                <?= $snippet('pixel', "<noscript><img src=\"$url/c\" referrerpolicy=\"no-referrer-when-downgrade\" alt=\"\"></noscript>") ?>
+            </details>
+        </section>
     <?php endif ?>
     <?php if ($key !== null): ?>
-    <section>
-        <h2>Service</h2>
-        <p>Pour tout ce que <strong><?= $e($site['domain']) ?></strong> fait sans page HTML. Helium compte des appels, pas des visiteurs.</p>
-        <p>Choisissez <strong>PHP ou curl</strong> pour un même service : avec les deux, chaque appel compterait double.</p>
-        <p class="notice"><strong>Gardez ces codes côté serveur.</strong> Ils contiennent la clé de ce domaine : ne les mettez ni dans une page publique, ni dans un dépôt public.</p>
-        <h3>PHP</h3>
-        <p>Pour une API, un flux ou un fichier servi par PHP. À coller au début du fichier, juste après <code>&lt;?php</code> et les éventuelles lignes <code>declare</code>, <code>namespace</code> et <code>use</code>.</p>
-        <div class="snippet">
-            <code id="php" class="block"><?= $e($php) ?></code>
-            <button type="button" data-copy="php">Copier</button>
-        </div>
-        <p class="note">De celui qui appelle, Helium reçoit seulement le nom et la version majeure de son programme, tels qu’il les annonce, et son pays si le domaine passe par Cloudflare. Sinon, il reçoit son adresse IP, qui sert à trouver le pays puis est oubliée. Le user-agent complet n’est jamais transmis.</p>
-        <p class="note">Le code demande l’extension PHP curl. Sur la plupart des hébergements, il n’attend pas Helium pour répondre ; sinon, il ajoute 2 secondes au plus.</p>
-        <h3>curl</h3>
-        <p>Pour un script, une tâche planifiée ou un autre langage. Chaque exécution compte un appel.</p>
-        <div class="snippet">
-            <code id="curl" class="block"><?= $e($curl) ?></code>
-            <button type="button" data-copy="curl">Copier</button>
-        </div>
-        <p class="help"><code>program</code> dit <strong>qui</strong> appelle, par exemple <code>cron</code>. <code>path</code> dit <strong>ce qui</strong> est appelé. C’est un nom libre, qui apparaît dans la liste des adresses :</p>
-        <ul>
-            <li><code>path=/</code> : le service en général ;</li>
-            <li><code>path=/meteo</code> : une route précise ;</li>
-            <li><code>path=/backup-nuit</code> : une tâche planifiée.</li>
-        </ul>
-    </section>
+        <section class="card swap">
+            <div class="title"><h2>Appels</h2><span class="state<?= $called === null ? ' off' : '' ?>"><?= $called === null ? 'En attente du premier appel' : "Installé, dernier appel $called" ?></span></div>
+            <p>Choisissez un seul des deux codes, sinon chaque appel compterait double.</p>
+            <p><strong>Gardez ce code côté serveur :</strong> il contient la clé secrète du domaine. Ne le mettez ni dans une page publique, ni dans un dépôt public.</p>
+            <fieldset class="picks seg">
+                <legend>Code</legend>
+                <label><input type="radio" name="code" checked autocomplete="off">PHP</label>
+                <label><input type="radio" name="code" autocomplete="off">curl</label>
+            </fieldset>
+            <div class="panes">
+                <div>
+                    <p>Pour une API, un flux ou un fichier servi par PHP. À coller au début du fichier, juste après <code>&lt;?php</code> et les éventuelles lignes <code>declare</code>, <code>namespace</code> et <code>use</code>. Demande l’extension curl.</p>
+                    <?= $snippet('php', $php) ?>
+                    <details>
+                        <summary>Ce que Helium reçoit</summary>
+                        <p>De celui qui appelle, seulement le nom et la version majeure de son programme, tels qu’il les annonce, et son pays si le domaine passe par Cloudflare. Sinon, son adresse IP, qui sert à trouver le pays puis est oubliée. Le user-agent complet n’est jamais transmis.</p>
+                        <p>Sur la plupart des hébergements, le code n’attend pas Helium pour répondre. Sinon, il ajoute 2 secondes au plus.</p>
+                    </details>
+                </div>
+                <div>
+                    <p>Pour un script, une tâche planifiée ou un autre langage. Chaque exécution compte un appel.</p>
+                    <?= $snippet('curl', $curl) ?>
+                    <details>
+                        <summary>Choisir <code>program</code> et <code>path</code></summary>
+                        <p><code>program</code> dit <strong>qui</strong> appelle, par exemple <code>cron</code>. <code>path</code> dit <strong>ce qui</strong> est appelé. C’est un nom libre, qui apparaît dans la liste des adresses :</p>
+                        <ul>
+                            <li><code>path=/</code> : le service en général ;</li>
+                            <li><code>path=/meteo</code> : une route précise ;</li>
+                            <li><code>path=/backup-nuit</code> : une tâche planifiée.</li>
+                        </ul>
+                    </details>
+                </div>
+            </div>
+        </section>
     <?php endif ?>
-    <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code'])) ?>">Voir les statistiques</a>
+    <p class="soft">Autre chose à mesurer ? <a href="<?= $siteUrl($site['code'], '/settings') ?>">Changer dans les réglages</a></p>
 </main>

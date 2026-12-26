@@ -73,12 +73,12 @@ final readonly class Backup
     {
         yield ['helium', self::VERSION, $now];
         $sites = $this->db->run(
-            'SELECT id, domain, settings, retention_days, created_at FROM sites' . ($siteId === null ? '' : ' WHERE id = ?') . ' ORDER BY id',
+            'SELECT id, domain, settings, retention_days, created_at, is_listed FROM sites' . ($siteId === null ? '' : ' WHERE id = ?') . ' ORDER BY id',
             $siteId === null ? [] : [$siteId],
         )->fetchAll();
         foreach ($sites as $site) {
             $id = [$site['id']];
-            yield ['site', $site['domain'], json_decode($site['settings'], true), $site['retention_days'], $site['created_at']];
+            yield ['site', $site['domain'], Sites::export($site['settings'], $site['is_listed']), $site['retention_days'], $site['created_at']];
             // Une page précède ses variantes, qui la désignent.
             yield from $this->rows('paths', 'SELECT id, path, title, is_event, status, base_id FROM paths WHERE site_id = ?
                                              ORDER BY CASE WHEN base_id IS NULL THEN 0 ELSE 1 END, id', $id);

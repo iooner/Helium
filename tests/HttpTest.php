@@ -93,7 +93,7 @@ final class HttpTest extends TestCase
 
     public function testCallNeedsTheKeyInAHeader(): void
     {
-        $this->addSite();
+        $this->addSite(['service']);
         $key = $this->app->calls()->key('example.org');
         [$status, $headers, $body] = $this->request('GET', '/call?site=example.org&path=/v1', '', ["X-Helium-Key: $key"]);
         self::assertSame([204, ''], [$status, $body]);
@@ -113,25 +113,22 @@ final class HttpTest extends TestCase
         $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         $key = $this->app->calls()->key('example.org');
-        $home = html_entity_decode($this->request('GET', '/')[2]);
-        self::assertStringContainsString("<script defer src=\"http://$this->address/s.js\"></script>", $home);
-        self::assertStringContainsString("<noscript><img src=\"http://$this->address/c\"", $home);
-        self::assertStringNotContainsString($key, $home);
-        self::assertStringNotContainsString('<h3>Service</h3>', $home);
+        self::assertStringContainsString('<a href="/site/example.org/install">', $this->request('GET', '/')[2]);
 
         // Un site ne montre que ses codes, et un domaine appelé sans que son type soit enregistré que ceux d'un service.
-        $page = $this->request('GET', '/integration?site=example.org')[2];
-        self::assertStringContainsString('id="script"', $page);
+        $page = $this->request('GET', '/site/example.org/install')[2];
+        self::assertStringContainsString("<script defer src=\"http://$this->address/s.js\"></script>", html_entity_decode($page));
+        self::assertStringContainsString("<noscript><img src=\"http://$this->address/c\"", html_entity_decode($page));
         self::assertStringNotContainsString('id="php"', $page);
         self::assertStringNotContainsString($key, $page);
         $this->app->db->run("UPDATE sites SET settings = '{}'");
         $this->app->calls()->record('example.org', $key, '/', time());
         $this->app->db->run('DELETE FROM hit_counts');
 
-        [$status, , $page] = $this->request('GET', '/integration?site=example.org');
+        [$status, , $page] = $this->request('GET', '/site/example.org/install');
         self::assertSame(200, $status);
         self::assertStringNotContainsString('id="script"', $page);
-        self::assertSame(404, $this->request('GET', '/integration?site=inconnu.org')[0]);
+        self::assertSame(404, $this->request('GET', '/site/inconnu.org/install')[0]);
 
         // Le code proposé est exécuté tel quel.
         self::assertSame(1, preg_match('~<code id="php"[^>]*>(.*?)</code>~s', $page, $matches));
@@ -186,10 +183,10 @@ final class HttpTest extends TestCase
         self::assertStringContainsString('Belgique', $body);
         self::assertStringNotContainsString('Visiteurs', $body);
         self::assertStringNotContainsString('en ce moment', $body);
-        self::assertStringContainsString('Service, dernier appel aujourd’hui à', $body);
-        $home = $this->request('GET', '/')[2];
-        self::assertStringContainsString('<h2>Services</h2>', $home);
-        self::assertStringNotContainsString('id="ranking"', $home);
+        self::assertStringContainsString('Dernier appel aujourd’hui à', $body);
+        $home = $this->request('GET', '/?type=service')[2];
+        self::assertStringContainsString('<td data-label="Appels">14</td>', $home);
+        self::assertStringContainsString('<td data-label="Programme">', $home);
 
         // La commande curl aussi, telle quelle.
         self::assertSame(1, preg_match('~<code id="curl"[^>]*>(.*?)</code>~s', $page, $matches));
@@ -203,40 +200,82 @@ final class HttpTest extends TestCase
     public function testServiceIsAddedAndOpensItsCode(): void
     {
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
-        $location = $this->location($this->submit('/', '/sites', ['domain' => 'https://api.example.org/v1', 'service' => '1']));
-        self::assertSame('/integration?site=api.example.org', $location);
-        self::assertStringContainsString($this->app->calls()->key('api.example.org'), $this->request('GET', $location)[2]);
-        $home = $this->request('GET', '/')[2];
-        self::assertStringContainsString('<td>Aucun</td>', $home);
-        self::assertStringNotContainsString('id="ranking"', $home);
-        self::assertStringNotContainsString('id="script"', $home);
-        self::assertStringContainsString('<option value="api.example.org">', $home);
-        self::assertStringContainsString('Service, aucun appel', $this->request('GET', '/site/api.example.org')[2]);
+        $install = $this->location($this->submit('/add', '/add', ['domain' => 'https://api.example.org/v1', 'service' => '1']));
+        self::assertSame('/site/api.example.org/install', $install);
+        $page = $this->request('GET', $install)[2];
+        self::assertStringContainsString($this->app->calls()->key('api.example.org'), $page);
+        self::assertStringContainsString('api.example.org est ajouté.', $page);
+        self::assertStringNotContainsString('id="script"', $page);
+        self::assertStringContainsString('Aucun appel reçu', $this->request('GET', '/')[2]);
+        self::assertStringContainsString('<td data-label="Dernier appel">Aucun</td>', $this->request('GET', '/?type=service')[2]);
+        self::assertStringContainsString('Aucun appel reçu', $this->request('GET', '/site/api.example.org')[2]);
 
-        self::assertSame('/', $this->location($this->submit('/', '/sites', ['domain' => 'api.example.org', 'service' => '1'])));
-        self::assertStringContainsString('déjà suivi', $this->request('GET', '/')[2]);
-
-        // Ajouté aussi comme site, il est dans les deux blocs, avec les codes des deux.
-        self::assertSame('/', $this->location($this->submit('/', '/sites', ['domain' => 'api.example.org'])));
-        $home = $this->request('GET', '/')[2];
-        foreach (['id="ranking"', '<h2>Services</h2>', 'id="script"', '<h3>Service</h3>'] as $expected) {
-            self::assertStringContainsString($expected, $home);
+        // Une erreur garde ce qui a été saisi.
+        foreach (['déjà suivi' => ['service' => '1'], 'au moins une mesure' => []] as $message => $uses) {
+            [$status, , $body] = $this->submit('/add', '/add', ['domain' => 'api.example.org'] + $uses);
+            self::assertSame(422, $status);
+            self::assertStringContainsString($message, $body);
+            self::assertStringContainsString('value="api.example.org"', $body);
         }
-        self::assertSame(2, substr_count($home, 'href="/site/api.example.org"'));
-        $page = $this->request('GET', $location)[2];
+
+        // Les visites s'activent dans les réglages, et le message permet d'annuler.
+        $settings = '/site/api.example.org/settings';
+        self::assertStringContainsString('aria-checked="true" disabled', $this->request('GET', $settings)[2], 'le seul usage est verrouillé');
+        self::assertSame($settings, $this->location($this->submit($settings, '/site/api.example.org/use', ['use' => 'site', 'on' => '1'])));
+        self::assertStringContainsString('>Annuler</button>', $this->request('GET', $settings)[2]);
+        $page = $this->request('GET', $install)[2];
         foreach (['id="script"', 'id="pixel"', 'id="php"', 'id="curl"'] as $expected) {
             self::assertStringContainsString($expected, $page);
         }
+        self::assertSame(1, substr_count($this->request('GET', '/')[2], '<a href="/site/api.example.org">'), 'une seule ligne');
         self::assertSame(1, substr_count($this->request('GET', '/cascade')[2], 'value="api.example.org"'));
 
-        // Un simple site n'est pas proposé parmi les services.
-        $this->submit('/', '/sites', ['domain' => 'example.org']);
-        self::assertStringNotContainsString('<option value="example.org">', $this->request('GET', '/')[2]);
+        // Chaque mesure a sa vue. Sans données, elle propose d'être coupée.
+        self::assertStringContainsString('Ne plus mesurer les visites', $this->request('GET', '/site/api.example.org?view=visits')[2]);
+        self::assertStringContainsString('Ne plus mesurer les appels', $this->request('GET', '/site/api.example.org?view=calls')[2]);
+        self::assertSame(400, $this->submit($settings, '/site/api.example.org/use', ['use' => 'autre'])[0]);
+        self::assertSame('/site/api.example.org', $this->location(
+            $this->submit($settings, '/site/api.example.org/use', ['use' => 'site', 'on' => '0', 'from' => 'stats']),
+        ));
+        self::assertStringNotContainsString('id="script"', $this->request('GET', $install)[2]);
+        $this->submit($settings, '/site/api.example.org/use', ['use' => 'service', 'on' => '0']);
+        self::assertStringContainsString('Rien n’a été changé', $this->request('GET', $settings)[2]);
+    }
+
+    public function testUnknownSubdomainIsSortedFromTheHomePage(): void
+    {
+        $this->addSite();
+        $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
+        $this->app->sites->adoptSubdomains($this->app->sites->findByDomain('example.org')['id'], true);
+        $this->request('POST', '/c', 'p=/', ['Origin: https://toto.example.org']);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('Que faut-il en faire', $home);
+        self::assertStringNotContainsString('<a href="/site/toto.example.org', $home, 'pas encore dans la liste');
+        self::assertStringNotContainsString('toto', $this->request('GET', '/cascade')[2]);
+
+        self::assertSame('/', $this->location($this->submit('/', '/site/toto.example.org/ignore', [])));
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('1 domaine ignoré', $home);
+        self::assertStringContainsString('Ignoré, 1 visiteur aujourd’hui', $home);
+        self::assertStringContainsString('hors de vos totaux', $this->request('GET', '/site/toto.example.org')[2]);
+
+        $this->submit('/', '/site/toto.example.org/block', []);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('1 domaine bloqué', $home);
+        self::assertStringContainsString('Bloqué le ' . date('d/m/Y'), $home);
+        self::assertSame(404, $this->request('GET', '/site/toto.example.org')[0]);
+
+        $this->submit('/', '/unblock', ['domain' => 'inconnu.org', 'listed' => '1']);
+        self::assertStringContainsString('n’est plus bloqué', $this->request('GET', '/')[2]);
+        $this->submit('/', '/unblock', ['domain' => 'toto.example.org', 'listed' => '1']);
+        $home = $this->request('GET', '/')[2];
+        self::assertStringContainsString('<a href="/site/toto.example.org">', $home);
+        self::assertStringNotContainsString('class="aside"', $home);
     }
 
     public function testCascadeShowsNewPassages(): void
     {
-        $this->addSite();
+        $this->addSite(['site', 'service']);
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         self::assertStringContainsString('cascade.js', $this->request('GET', '/cascade')[2]);
         self::assertStringNotContainsString('cascade.js', $this->request('GET', '/')[2]);
@@ -312,10 +351,9 @@ final class HttpTest extends TestCase
         self::assertSame('/', $this->location($this->submit('/install', '/install', $install)));
         self::assertSame('/', $this->location($this->request('GET', '/install')));
 
-        $this->submit('/', '/sites', ['domain' => 'https://www.example.org/']);
-        $home = $this->request('GET', '/')[2];
-        self::assertStringContainsString('example.org est ajouté', $home);
-        self::assertStringContainsString("&lt;script defer src=&quot;http://$this->address/s.js&quot;&gt;", $home);
+        $location = $this->location($this->submit('/add', '/add', ['domain' => 'https://www.example.org/', 'site' => '1']));
+        self::assertSame('/site/example.org/install', $location);
+        self::assertStringContainsString("&lt;script defer src=&quot;http://$this->address/s.js&quot;&gt;", $this->request('GET', $location)[2]);
 
         $this->request('POST', '/c', 'p=/article&t=<b>Titre</b>', ['Origin: https://example.org']);
         [$status, $headers, $page] = $this->request('GET', '/site/example.org?period=today');
@@ -352,10 +390,6 @@ final class HttpTest extends TestCase
             "filename=\"helium-example.org-{$today}_$today.csv\"",
             $this->request('GET', '/site/example.org/export?period=custom&from=2020-01-01')[1],
         );
-        self::assertStringEndsWith(
-            '/site/example.org?period=custom&from=2026-01-01&to=2026-01-02',
-            $this->location($this->submit('/site/example.org', '/site/example.org?period=custom&from=2026-01-01&to=2026-01-02', ['ignore_errors' => '0'])),
-        );
         [$status, $headers, $csv] = $this->request('GET', '/site/example.org/export?period=all');
         self::assertSame(200, $status);
         self::assertStringContainsString('attachment; filename="helium-example.org-tout.csv"', $headers);
@@ -363,21 +397,21 @@ final class HttpTest extends TestCase
 
         $home = $this->request('GET', '/')[2];
         self::assertMatchesRegularExpression(
-            '~example\.org</a></th>\s*<td>1</td><td>1</td><td>1</td>~',
+            '~example\.org</a></th>\s*<td data-label="En direct">1</td>\s*<td data-label="Visiteurs">1</td>\s*<td data-label="Pages vues">1</td>\s*<td data-label="Appels">–</td>~',
             $home,
             'en ce moment, visiteurs et pages vues du jour',
         );
 
-        self::assertSame('/admin', $this->location($this->submit('/admin', '/sites/subdomains', ['sites' => ['1']])));
-        $admin = $this->request('GET', '/admin')[2];
-        self::assertStringContainsString('value="1" checked', $admin);
-        self::assertSame(1, preg_match('~/cron/\w{32}~', $admin, $cron));
+        $settings = '/site/example.org/settings';
+        self::assertSame($settings, $this->location($this->submit($settings, '/site/example.org/subdomains', ['on' => '1'])));
+        self::assertStringContainsString('id="subdomains" class="switch" role="switch" aria-checked="true"', $this->request('GET', $settings)[2]);
+        self::assertSame(1, preg_match('~/cron/\w{32}~', $this->request('GET', '/admin/cron')[2], $cron));
 
-        self::assertSame('/', $this->location($this->submit('/', '/sites/delete', ['id' => '1', 'from' => 'home'])));
+        self::assertSame('/', $this->location($this->submit($settings, '/site/example.org/delete', [])));
         self::assertSame(404, $this->request('GET', '/site/example.org')[0]);
 
         $this->submit('/', '/logout', []);
-        self::assertStringNotContainsString('Mes sites', $this->request('GET', '/')[2]);
+        self::assertStringNotContainsString('Domaines', $this->request('GET', '/')[2]);
         self::assertSame('/', $this->location($this->request('GET', '/admin')));
         self::assertSame(422, $this->submit('/login', '/login', ['password' => 'mauvais'] + $install)[0]);
         self::assertSame('/', $this->location($this->submit('/login', '/login', $install)));
@@ -446,23 +480,23 @@ final class HttpTest extends TestCase
             'e-mail invalide' => ['email' => 'rien'] + $new,
             '12 caractères' => ['password' => 'court'] + $new,
         ] as $message => $fields) {
-            $this->submit('/admin', '/account', $fields);
-            self::assertStringContainsString($message, $this->request('GET', '/admin')[2]);
+            $this->submit('/admin/compte', '/account', $fields);
+            self::assertStringContainsString($message, $this->request('GET', '/admin/compte')[2]);
         }
         $this->request('POST', '/account', http_build_query($new + ['csrf' => 'faux']));
-        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin')[2]);
+        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin/compte')[2]);
 
-        $this->submit('/admin', '/account', $new);
+        $this->submit('/admin/compte', '/account', $new);
         self::assertNotSame($mine, $this->cookie, 'la session change de numéro');
-        $page = $this->request('GET', '/admin')[2];
+        $page = $this->request('GET', '/admin/compte')[2];
         self::assertStringContainsString('Compte mis à jour.', $page);
         self::assertStringContainsString('value="nouveau@example.org"', $page);
         // Sans nouveau mot de passe, seul l'e-mail change et les sessions restent ouvertes.
         $mine = $this->cookie;
-        $this->submit('/admin', '/account', ['email' => 'encore@example.org', 'password' => '', 'current' => 'une autre phrase']);
+        $this->submit('/admin/compte', '/account', ['email' => 'encore@example.org', 'password' => '', 'current' => 'une autre phrase']);
 
         $this->cookie = $other;
-        self::assertSame('/', $this->location($this->request('GET', '/admin')), "l'autre session est fermée");
+        self::assertSame('/', $this->location($this->request('GET', '/admin/compte')), "l'autre session est fermée");
         $this->cookie = '';
         self::assertSame(422, $this->submit('/login', '/login', $old)[0]);
         self::assertSame(422, $this->submit('/login', '/login', ['email' => 'encore@example.org', 'password' => 'une phrase secrète'])[0]);
@@ -473,37 +507,34 @@ final class HttpTest extends TestCase
     {
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         for ($i = 0; $i < 11; $i++) {
-            $this->submit('/admin', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => "essai $i"]);
+            $this->submit('/admin/compte', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => "essai $i"]);
         }
-        $this->submit('/admin', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => 'une phrase secrète']);
-        self::assertStringContainsString('Trop d’essais', $this->request('GET', '/admin')[2]);
-        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin')[2]);
+        $this->submit('/admin/compte', '/account', ['email' => 'pirate@example.org', 'password' => '', 'current' => 'une phrase secrète']);
+        self::assertStringContainsString('Trop d’essais', $this->request('GET', '/admin/compte')[2]);
+        self::assertStringContainsString('value="moi@example.org"', $this->request('GET', '/admin/compte')[2]);
     }
 
     public function testRefusedValuesAreNotFailedAttempts(): void
     {
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         for ($i = 0; $i < 11; $i++) {
-            $this->submit('/admin', '/account', ['email' => 'rien', 'password' => '', 'current' => 'une phrase secrète']);
+            $this->submit('/admin/compte', '/account', ['email' => 'rien', 'password' => '', 'current' => 'une phrase secrète']);
         }
-        self::assertStringContainsString('Adresse e-mail invalide.', $this->request('GET', '/admin')[2]);
+        self::assertStringContainsString('Adresse e-mail invalide.', $this->request('GET', '/admin/compte')[2]);
         self::assertSame(0, $this->app->db->value('SELECT COUNT(*) FROM login_failures'));
     }
 
-    public function testErrorsSwitchComesBackToTheSamePage(): void
+    public function testErrorsAreIgnoredFromTheSettings(): void
     {
-        $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
-        $this->request('POST', '/', 'ignore_errors=1&csrf=faux');
+        $this->request('POST', '/admin/errors', 'on=1&csrf=faux');
         self::assertFalse($this->app->settings->ignoresErrors());
-        $page = '/site/example.org?period=30d&path=4';
-        self::assertSame($page, $this->location($this->submit($page, $page, ['ignore_errors' => '1'])));
+        self::assertSame('/admin', $this->location($this->submit('/admin', '/admin/errors', ['on' => '1'])));
         self::assertTrue($this->app->settings->ignoresErrors());
-        foreach (['/', '/all', '/site/example.org'] as $path) {
-            self::assertStringContainsString('aria-checked="true"', $this->request('GET', $path)[2]);
-        }
-        self::assertSame('/', $this->location($this->submit('/', '/', ['ignore_errors' => '0'])));
+        self::assertStringContainsString('id="errors" class="switch" role="switch" aria-checked="true"', $this->request('GET', '/admin')[2]);
+        $this->submit('/admin', '/admin/errors', ['on' => '0']);
         self::assertFalse($this->app->settings->ignoresErrors());
+        self::assertSame(404, $this->request('GET', '/admin/inconnu')[0]);
     }
 
     public function testBackupIsDownloadedAndRead(): void
@@ -515,12 +546,12 @@ final class HttpTest extends TestCase
         self::assertMatchesRegularExpression('/filename="helium-sauvegarde-[\d-]+\.jsonl\.gz"/', $headers);
         $this->app->db->run('DELETE FROM sites');
 
-        preg_match('/name="csrf" value="(\w+)"/', $this->request('GET', '/admin')[2], $matches);
+        preg_match('/name="csrf" value="(\w+)"/', $this->request('GET', '/admin/donnees')[2], $matches);
         foreach (['rien' => 'est pas une sauvegarde', $body => 'Sites : 1.'] as $content => $message) {
             $form = "--limite\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n$matches[1]\r\n--limite\r\n"
                 . "Content-Disposition: form-data; name=\"file\"; filename=\"x.gz\"\r\n\r\n$content\r\n--limite--\r\n";
             $this->request('POST', '/restore', $form, ['Content-Type: multipart/form-data; boundary=limite']);
-            self::assertStringContainsString($message, $this->request('GET', '/admin')[2]);
+            self::assertStringContainsString($message, $this->request('GET', '/admin/donnees')[2]);
         }
         self::assertNotNull($this->app->sites->findByDomain('example.org'));
     }
@@ -537,10 +568,13 @@ final class HttpTest extends TestCase
         $this->addSite();
         $this->submit('/install', '/install', ['email' => 'moi@example.org', 'password' => 'une phrase secrète']);
         $this->cookie = '';
-        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup', '/integration?site=example.org', '/cascade', '/cascade/rows'] as $path) {
+        foreach (['/all', '/admin', '/site/example.org', '/site/example.org/export?period=all', '/backup', '/site/example.org/backup', '/site/example.org/install', '/site/example.org/settings', '/add', '/admin/compte', '/cascade', '/cascade/rows'] as $path) {
             self::assertSame('/', $this->location($this->request('GET', $path)));
         }
-        foreach (['/sites', '/sites/delete', '/geoip', '/logout', '/account', '/restore', '/', '/all', '/site/example.org'] as $path) {
+        foreach (['/add', '/unblock', '/admin/errors', '/geoip', '/logout', '/account', '/restore', '/import', ...array_map(
+            static fn (string $action): string => "/site/example.org/$action",
+            ['list', 'ignore', 'block', 'use', 'subdomains', 'delete'],
+        )] as $path) {
             self::assertSame('/', $this->location($this->request('POST', $path, 'id=1')));
         }
         self::assertNotNull($this->app->sites->findByDomain('example.org'));
@@ -552,10 +586,11 @@ final class HttpTest extends TestCase
         file_put_contents("$this->directory/config.php", '<?php return ' . var_export($options + $this->config, true) . ';');
     }
 
-    private function addSite(): void
+    /** @param list<'site'|'service'> $uses */
+    private function addSite(array $uses = ['site']): void
     {
         $this->app->migrator()->migrate();
-        $this->app->sites->add('example.org');
+        $this->app->sites->add('example.org', $uses);
     }
 
     /**

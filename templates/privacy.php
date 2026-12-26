@@ -1,7 +1,18 @@
 <main class="prose">
     <?php if (!$isLoggedIn): ?><a class="brand logo" href="<?= $e($base) ?>/">Helium</a><?php endif ?>
+    <nav class="tabs" aria-label="Pages publiques">
+        <a href="<?= $e($base) ?>/a-propos">À propos</a>
+        <a href="<?= $e($base) ?>/vie-privee" aria-current="page">Vie privée</a>
+    </nav>
     <h1>Politique de vie privée</h1>
     <p>Cette page concerne les visiteurs des sites mesurés par Helium.</p>
+
+    <ul class="brief">
+        <li><?= $icon('check') ?><span><strong>Aucun cookie</strong> sur les sites mesurés.</span></li>
+        <li><?= $icon('check') ?><span><strong>Aucune adresse IP</strong> enregistrée dans les statistiques.</span></li>
+        <li><?= $icon('check') ?><span><strong>Personne n’est reconnu</strong> le lendemain, ni d’un site à l’autre.</span></li>
+        <li><?= $icon('check') ?><span><strong>Rien n’est vendu</strong> ni utilisé pour de la publicité.</span></li>
+    </ul>
 
     <h2>Ce qui est enregistré</h2>
     <ul>
@@ -14,9 +25,6 @@
     <p>Si une adresse contient une recherche, celle-ci peut être enregistrée. Les mots de passe, jetons et e-mails reconnaissables en sont retirés avant l’envoi, mais ce tri n’est pas infaillible.</p>
 
     <p>Pour les appels à un service, comme une API ou un flux, seuls des totaux sont enregistrés : l’adresse demandée et l’heure, puis par jour le nom et la version majeure du programme utilisé, et le pays. L’heure du dernier appel est aussi gardée. Pendant que l’administrateur regarde les passages en direct, le détail de chaque appel est noté, sans adresse IP, puis effacé après 15 minutes.</p>
-
-    <h2>Ce qui ne l’est pas</h2>
-    <p>Helium ne dépose aucun cookie sur les sites mesurés et n’enregistre pas votre adresse IP dans ses statistiques. Rien n’est vendu ni utilisé pour de la publicité.</p>
 
     <h2>Comment les visiteurs sont comptés</h2>
     <p>Votre adresse IP et votre navigateur servent à calculer une empreinte, avec une clé secrète effacée chaque nuit à minuit. Helium ne peut donc pas vous reconnaître le lendemain, ni d’un site à l’autre.</p>
@@ -43,5 +51,5 @@
     <?php else: ?>
         <p>Adressez-vous au responsable du site que vous avez visité.</p>
     <?php endif ?>
-    <p class="note">Vous pouvez aussi vous adresser à l’<a href="https://www.autoriteprotectiondonnees.be" rel="noopener">Autorité de protection des données</a>.</p>
+    <p class="soft">Vous pouvez aussi vous adresser à l’<a href="https://www.autoriteprotectiondonnees.be" rel="noopener">Autorité de protection des données</a>.</p>
 </main>

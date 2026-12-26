@@ -1,29 +1,30 @@
-<?php $count = array_sum(array_map(count(...), $groups)) ?>
-<main id="cascade" class="wide cascade" data-rows="<?= $e($base) ?>/cascade/rows">
-    <div class="top">
+<?php $count = count($domains) ?>
+<main id="cascade" class="stack" data-rows="<?= $e($base) ?>/cascade/rows">
+    <div class="title">
         <h1>Cascade</h1>
-        <div class="direct"><span id="state" role="status">En direct</span><span id="rate"></span></div>
-        <button id="pause" type="button" class="quiet">Pause</button>
-        <button id="open" type="button" class="quiet open" aria-expanded="true" aria-controls="sources"><span>Sites et services : <?= $count ?> sur <?= $count ?></span>
-            <svg class="side" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM15 4v16"/></svg>
-            <svg class="down" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button>
+        <div class="state"><span id="state" role="status">En direct</span><span id="rate"></span></div>
+        <div class="acts">
+            <button id="pause" type="button" class="quiet">Pause</button>
+            <button id="open" type="button" class="quiet" aria-expanded="true" aria-controls="sources"><span>Domaines : <?= $count ?> sur <?= $count ?></span><?= $icon('panel') ?></button>
+        </div>
     </div>
     <div class="columns">
         <div id="sources">
-            <?php foreach ($groups as $name => $domains): ?>
-                <section class="group" data-name="<?= $name ?>">
-                    <h2><span class="dot<?= $name === 'Services' ? ' call' : '' ?>"></span><?= $name ?><button type="button" data-all aria-label="<?= $name ?> : aucun">Aucun</button></h2>
-                    <ul>
-                        <?php foreach ($domains as $domain): ?>
-                            <li>
-                                <label><input type="checkbox" value="<?= $e($domain) ?>" autocomplete="off" checked><span title="<?= $e($domain) ?>"><?= $e($domain) ?></span></label>
-                                <b>0</b>
-                                <button type="button" data-only aria-label="Afficher seulement <?= $e($domain) ?>">Seul</button>
-                            </li>
-                        <?php endforeach ?>
-                    </ul>
-                </section>
-            <?php endforeach ?>
+            <fieldset id="kinds" class="picks seg">
+                <legend>Type de passage</legend>
+                <label><input type="radio" name="kind" value="" autocomplete="off" checked>Tout</label>
+                <label><input type="radio" name="kind" value="visit" autocomplete="off"><span class="dot"></span>Visites</label>
+                <label><input type="radio" name="kind" value="call" autocomplete="off"><span class="dot call"></span>Appels</label>
+            </fieldset>
+            <ul>
+                <?php foreach ($domains as $domain): ?>
+                    <li>
+                        <label><input type="checkbox" value="<?= $e($domain) ?>" autocomplete="off" checked><span title="<?= $e($domain) ?>"><?= $e($domain) ?></span></label>
+                        <b>0</b>
+                        <button type="button" data-only aria-label="Afficher seulement <?= $e($domain) ?>">Seul</button>
+                    </li>
+                <?php endforeach ?>
+            </ul>
         </div>
         <div>
             <div class="stream" hidden>
@@ -32,9 +33,9 @@
                     <tbody></tbody>
                 </table>
             </div>
-            <p id="waiting" class="empty">Chargement…</p>
-            <noscript><p class="empty">Cette page demande JavaScript.</p></noscript>
-            <p class="note">Passages du jour, sans adresse IP ni identifiant de visiteur. Les appels aux services ne sont notés que pendant que cette page est ouverte, puis effacés après 15 minutes.</p>
+            <p id="waiting" class="soft">Chargement…</p>
+            <noscript><p class="soft">Cette page demande JavaScript.</p></noscript>
+            <small>Passages du jour, sans adresse IP ni identifiant de visiteur. Les appels ne sont notés que pendant que cette page est ouverte, puis effacés après 15 minutes.</small>
         </div>
     </div>
 </main>

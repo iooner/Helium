@@ -32,6 +32,42 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   })
 }
 
+// Une liste ou un fichier choisi part aussitôt.
+for (const field of document.querySelectorAll('[data-submit]')) {
+  field.addEventListener('change', () => {
+    if (field.type === 'file') {
+      field.form.setAttribute('aria-busy', 'true')
+      field.previousElementSibling.textContent = 'Envoi en cours…'
+    }
+    field.form.requestSubmit()
+  })
+}
+
+// Page retrouvée avec le bouton Retour : l'envoi est fini.
+addEventListener('pageshow', event => { if (event.persisted && document.querySelector('[aria-busy]')) location.reload() })
+
+// Menus : placés sous leur bouton dans les navigateurs qui ne savent pas le faire en CSS.
+if (!CSS.supports('position-area: block-end')) {
+  for (const menu of document.querySelectorAll('.pop')) {
+    menu.addEventListener('toggle', event => {
+      if (event.newState !== 'open') return
+      const box = document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect()
+      const left = menu.classList.contains('end') ? box.right - menu.offsetWidth : box.left
+      menu.style.margin = '0'
+      menu.style.inset = 'auto'
+      menu.style.top = `${Math.max(8, Math.min(box.bottom + 6, innerHeight - menu.offsetHeight - 8))}px`
+      menu.style.left = `${Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8))}px`
+    })
+  }
+}
+
+// Le message disparaît seul, sauf une erreur, ou tant qu'on s'en sert.
+const toast = document.querySelector('.toast:not(.error)')
+if (toast) {
+  const hide = () => toast.matches(':hover, :focus-within') ? setTimeout(hide, 2000) : toast.remove()
+  setTimeout(hide, 10_000)
+}
+
 // Curseur de la courbe : les valeurs viennent du tableau affiché dessous.
 for (const plot of document.querySelectorAll('[data-chart]')) {
   const table = document.getElementById(plot.dataset.chart)
@@ -75,7 +111,7 @@ let animate = change => change()
 // Tableau des sites : tri au choix, ou classement en direct dont les lignes glissent à leur nouvelle place.
 const ranking = document.getElementById('ranking')
 if (ranking) {
-  const COLUMNS = ['site', 'active', 'visitors', 'views']
+  const COLUMNS = ['site', 'active', 'visitors', 'views', 'calls']
   const body = ranking.tBodies[0]
   const live = document.getElementById('live')
   const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -83,7 +119,8 @@ if (ranking) {
 
   const value = (row, name) => {
     const text = row.cells[COLUMNS.indexOf(name)].textContent
-    return name === 'site' ? text : Number(text.replace(/\D/g, ''))
+    // « – » : non mesuré, donc après zéro.
+    return name === 'site' ? text : text === '–' ? -1 : Number(text.replace(/\D/g, ''))
   }
   const compare = (a, b, name) => name === 'site'
     ? value(a, name).localeCompare(value(b, name))
@@ -92,11 +129,10 @@ if (ranking) {
   const sort = () => {
     const isLive = column === 'live'
     const order = isLive
-      ? (a, b) => compare(b, a, 'active') || compare(b, a, 'visitors') || compare(b, a, 'views') || compare(a, b, 'site')
+      ? (a, b) => compare(b, a, 'active') || compare(b, a, 'visitors') || compare(b, a, 'views') || compare(b, a, 'calls') || compare(a, b, 'site')
       : (a, b) => compare(a, b, column) * (direction === 'asc' ? 1 : -1) || compare(a, b, 'site')
     body.append(...[...body.rows].sort(order))
     live.checked = isLive
-    ranking.classList.toggle('ranked', isLive)
     for (const button of ranking.querySelectorAll('[data-sort]')) {
       const isSorted = button.dataset.sort === column
       button.parentElement.toggleAttribute('aria-sort', isSorted)

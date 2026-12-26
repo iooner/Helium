@@ -1,4 +1,4 @@
-<main class="narrow">
+<main class="access">
     <h1 class="logo">Installer Helium</h1>
     <p>Créez votre accès. La base de données est déjà prête.</p>
     <?php if ($error): ?><p class="notice error" role="alert"><?= $e($error) ?></p><?php endif ?>

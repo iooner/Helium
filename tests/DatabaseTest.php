@@ -146,4 +146,23 @@ final class DatabaseTest extends DatabaseTestCase
             json_encode($this->app->db->run('SELECT * FROM login_failures')->fetchAll()),
         );
     }
+
+    /** Une base de la version 41 : rien ne s'arrête d'être compté sans qu'on le demande. */
+    public function testFormerSitesKeepWhatTheyMeasured(): void
+    {
+        $sites = $this->app->sites;
+        foreach (['attente.fr', 'appele.fr', 'simple.fr'] as $domain) {
+            $sites->add($domain);
+        }
+        $this->app->db->run("UPDATE sites SET settings = '{\"auto\":true}' WHERE domain = 'attente.fr'");
+        $this->app->db->run("UPDATE sites SET last_call_at = 60 WHERE domain = 'appele.fr'");
+        $this->app->db->exec('ALTER TABLE sites DROP COLUMN is_listed');
+        $this->app->db->run("DELETE FROM migrations WHERE name = '0005_listed_sites'");
+        self::assertSame(['0005_listed_sites'], $this->app->migrator()->migrate());
+
+        self::assertSame(['attente.fr'], array_column($sites->pending(), 'domain'));
+        self::assertSame(['appele.fr', 'simple.fr'], array_column($sites->listed(), 'domain'));
+        self::assertSame(['site' => true, 'service' => true], $sites->uses()[$sites->findByDomain('appele.fr')['id']]);
+        self::assertSame(['site' => true, 'service' => false], $sites->uses()[$sites->findByDomain('simple.fr')['id']]);
+    }
 }

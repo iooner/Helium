@@ -36,7 +36,7 @@ final class BackupTest extends DatabaseTestCase
     public function testEverythingComesBackOnANewInstallation(): void
     {
         $this->fill();
-        $this->app->sites->adoptSubdomains([$this->id('example.org')]);
+        $this->app->sites->adoptSubdomains($this->id('example.org'), true);
         $before = $this->snapshot();
         file_put_contents($this->file, $this->app->backup()->create(null, self::NOON));
 
@@ -157,10 +157,10 @@ final class BackupTest extends DatabaseTestCase
     public function testSettingsFromTheFileAreChecked(): void
     {
         $header = '["helium",1,' . self::NOON . "]\n";
-        file_put_contents($this->file, $header . '["site","pirate.org",{"ignored":[1,"a.be"],"collect":{"query":false,"hash":"non"},"subdomains":1,"autre":2},30,1]'
+        file_put_contents($this->file, $header . '["site","pirate.org",{"ignored":[1,"a.be"],"blocked":{"b.be":5,"c.be":"hier","pas un domaine":5},"collect":{"query":false,"hash":"non"},"subdomains":1,"autre":2},30,1]'
             . "\n[\"end\",2]\n");
         $this->restore();
-        self::assertSame(['collect' => ['query' => false], 'ignored' => ['a.be']], $this->app->sites->findByDomain('pirate.org')['settings']);
+        self::assertSame(['collect' => ['query' => false], 'blocked' => ['b.be' => 5, 'a.be' => null]], $this->app->sites->findByDomain('pirate.org')['settings']);
         $this->hit('/ok', origin: 'https://pirate.org');
     }
 

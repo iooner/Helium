@@ -40,7 +40,7 @@ final readonly class Collector
 
         $referer = $request->header('referer');
         $site = $this->sites->findForVisit(Text::urlDomain($request->header('origin') ?: $referer));
-        if ($site === null) {
+        if ($site === null || !Sites::accepts($site['settings'], 'site')) {
             return 'site';
         }
 

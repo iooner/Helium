@@ -20,7 +20,7 @@ GoatCounter est un super outil, et Helium partage sa vision de la vie privée. M
 - Événements, liens sortants, téléchargements et pages en erreur.
 - Appels d'une API, d'un flux ou d'une tâche planifiée, comptés à part des visites.
 - Passages en direct dans la cascade, et statistiques sur la période de votre choix.
-- Plusieurs sites et sous-domaines, séparés ou additionnés.
+- Plusieurs sites et sous-domaines, séparés ou additionnés. Un sous-domaine oublié est signalé : à ajouter, ignorer ou bloquer.
 - Sauvegarde et restauration, export en CSV, import depuis Umami.
 - Du PHP sans dépendance, avec SQLite ou PostgreSQL. Il fonctionne sur un hébergement mutualisé et se gère entièrement depuis le navigateur.
 
@@ -32,41 +32,46 @@ Il faut PHP 8.3 ou plus avec `mbstring`, `zlib` et `pdo_sqlite` (SQLite 3.24 ou 
 2. Faites pointer le domaine sur le sous-dossier `public/`. Chez un hébergeur cPanel, cela se règle dans « Domaines ».
 3. Pour utiliser PostgreSQL, un autre fuseau horaire ou Cloudflare, copiez `config.example.php` vers `config.php` et adaptez-le. Sinon, passez cette étape : la base SQLite se crée dans `data/`.
 4. Ouvrez le site et créez votre accès. **Faites-le tout de suite** : la première personne qui ouvre la page devient l'administrateur.
-5. Dans « Admin », installez la base des pays. C'est inutile derrière Cloudflare avec `trust_cloudflare`.
+5. Dans « Réglages », installez la base des pays. C'est inutile derrière Cloudflare avec `trust_cloudflare`.
 6. Pour la page « Vie privée », indiquez votre `contact` et votre hébergeur (`hosting`) dans `config.php`. Relisez aussi son texte (`templates/privacy.php`) : il suppose une tâche planifiée toutes les heures, et cite l'autorité belge de protection des données.
 
 La page de connexion est sur `/login`. Aucun lien public n'y mène.
 
 ### Tâche planifiée
 
-Elle est facultative, mais conseillée : elle efface les données expirées à heure fixe, même sans visite, et tient à jour la base des pays. « Admin » affiche la ligne à copier chez votre hébergeur.
+Elle est facultative, mais conseillée : elle efface les données expirées à heure fixe, même sans visite, et tient à jour la base des pays. « Réglages », onglet « Tâche cron », affiche la ligne à copier chez votre hébergeur.
 
 ### Mise à jour
 
 Remplacez les fichiers sans toucher à `data/` ni à `config.php`. Helium met la base à jour tout seul. Pensez à inclure `data/` ou votre base PostgreSQL dans vos sauvegardes.
 
-## Suivre un site
+## Suivre un domaine
 
-Ajoutez son domaine dans Helium, avec « Ajouter un site » ou « Ajouter un service ». Helium donne alors les codes de ce type, et seulement ceux-là, sur l'accueil et avec le bouton « Intégration », sous les statistiques du domaine :
+Choisissez « Ajouter un domaine », puis ce que Helium doit y mesurer : les visites de ses pages, les appels à son serveur, ou les deux. Helium ouvre ensuite son onglet « Installation », avec les codes à copier, et seulement ceux-là.
 
-| Type | Code | Pour | Compte |
+| Mesure | Code | Pour | Compte |
 | --- | --- | --- | --- |
-| Site | Script | Un site web | Visiteurs, pages, événements |
-| Site | Image de secours | Les visiteurs sans JavaScript | Visiteurs, pages |
-| Service | PHP ou curl | Une API, un flux, un script, une tâche planifiée | Appels |
+| Visites | Script | Un site web | Visiteurs, pages, événements |
+| Visites | Image de secours | Les visiteurs sans JavaScript | Visiteurs, pages |
+| Appels | PHP ou curl | Une API, un flux, un script, une tâche planifiée | Appels |
 
-### Site et service à la fois
+Chaque domaine a trois onglets : « Statistiques », « Installation » et « Réglages ». S'il a les deux mesures, un bouton passe de ses visites à ses appels, sans jamais les mélanger. L'accueil montre tous les domaines, et se filtre par sites ou par services.
 
-Un domaine peut avoir des pages et une API. Il n'est enregistré qu'une fois, avec deux usages : ajoutez-le une seconde fois, avec l'autre bouton. Rien n'est à recoller et ses statistiques sont gardées.
+### Activer ou couper une mesure
 
-- Sur l'accueil, il apparaît dans les deux blocs : ses visites dans « Mes sites », ses appels dans « Services ».
-- Sa page de statistiques réunit les deux, sans mélanger visiteurs et appels.
-- Le bouton « Intégration » donne les codes des deux usages.
-- Dans la cascade, il garde une seule case, sous « Sites ».
+Cela se règle avec deux interrupteurs, dans les réglages du domaine. Une mesure coupée n'est plus comptée, même si son code reste en place, mais ses statistiques sont gardées. Un domaine garde toujours au moins une mesure : pour tout arrêter, supprimez-le.
 
-Les données reçues comptent aussi : des visites dans les 30 derniers jours font d'un service aussi un site, et des appels dans les 30 derniers jours font d'un site aussi un service. Passé ce délai, seul l'usage choisi reste. Un usage choisi ne se retire pas : il faut supprimer le domaine, avec ses statistiques.
+Un domaine ajouté avec une ancienne version, qui n'enregistrait pas ce choix, accepte les deux. Il est montré comme un service s'il a reçu des appels et jamais de visite, et comme un site sinon.
 
-Un domaine ajouté avec une version qui n'enregistrait pas ce choix est classé d'après ses données : service s'il a déjà été appelé et n'a pas eu de visite depuis 30 jours, site sinon.
+### Sous-domaines oubliés
+
+Un domaine qui n'est pas déclaré est refusé, et rien n'est enregistré. Dans les réglages d'un domaine, « Signaler ses sous-domaines inconnus » fait une exception pour les siens. Dès qu'un sous-domaine inconnu envoie une visite, il est compté à part et l'accueil vous demande quoi en faire :
+
+- **Ajouter** : il rejoint vos domaines, avec ce qu'il a déjà reçu.
+- **Ignorer** : il reste compté, mais à part, hors de vos totaux et de la cascade.
+- **Bloquer** : ce qu'il a envoyé est effacé, et la suite est refusée. Seuls son nom et la date du blocage sont gardés.
+
+Les domaines ignorés et bloqués se retrouvent en bas de l'accueil, où vous pouvez changer d'avis. Un domaine débloqué repart de zéro. Un sous-domaine supprimé alors qu'il est signalé d'office est aussi bloqué, sinon il reviendrait. Au-delà de 20 sous-domaines en attente pour un domaine, les suivants sont refusés.
 
 ### Script
 
@@ -76,9 +81,7 @@ Un domaine ajouté avec une version qui n'enregistrait pas ce choix est classé 
 <script defer src="https://stats.example.com/s.js"></script>
 ```
 
-La balise est la même pour tous vos sites : chacun est reconnu à son domaine, avec ou sans `www`. Un domaine qui n'est pas déclaré est ignoré.
-
-Chaque sous-domaine s'ajoute à part, ou d'office si son domaine est coché dans « Sous-domaines oubliés ». Il est alors signalé sur l'accueil, à garder ou à supprimer. Au-delà de 20 en attente pour un domaine, les suivants sont ignorés.
+La balise est la même pour tous vos sites : chacun est reconnu à son domaine, avec ou sans `www`. Chaque sous-domaine s'ajoute à part.
 
 Les liens sortants, les téléchargements et les changements d'adresse sans rechargement sont suivis d'office. En option :
 
@@ -95,7 +98,7 @@ Les liens sortants, les téléchargements et les changements d'adresse sans rech
 
 ### Service
 
-Une API, un flux ou un script n'a pas de page où placer une balise. Il signale alors lui-même chaque appel à Helium. « Ajouter un service » ouvre deux exemples prêts à copier, à retrouver ensuite avec le bouton « Intégration », sous les statistiques du domaine.
+Une API, un flux ou un script n'a pas de page où placer une balise. Il signale alors lui-même chaque appel à Helium. L'onglet « Installation » d'un service donne deux exemples prêts à copier.
 
 - **PHP**, pour un fichier qui répond à des requêtes. L'appel est signalé une fois la réponse envoyée. Demande l'extension `curl`.
 - **curl**, pour un script, une tâche planifiée ou un autre langage :
@@ -116,7 +119,7 @@ Une API, un flux ou un script n'a pas de page où placer une balise. Il signale 
 
 Choisissez PHP ou curl pour un même service : avec les deux, chaque appel compterait double. L'exemple PHP remplit `program` et `path` tout seul.
 
-Helium répond 204 si l'appel est compté, 403 si le domaine ou la clé est inconnu.
+Helium répond 204 si l'appel est reçu, 403 si le domaine ou la clé est inconnu. Si la mesure des appels est coupée, il répond aussi 204, sans rien compter : votre service ne voit pas d'erreur.
 
 **La clé reste côté serveur** : ne la mettez ni dans une page publique, ni dans un dépôt public. Elle est propre à un domaine et ne permet que d'y ajouter des appels. Pendant l'exécution de curl, les autres comptes d'un serveur partagé peuvent parfois la lire. Elle n'est pas dans les sauvegardes : sur une autre installation, copiez à nouveau le code.
 
@@ -127,7 +130,7 @@ Helium compte des appels, pas des visiteurs. De celui qui appelle, il reçoit se
 
 N'envoyez jamais un user-agent entier : Helium compterait « Inconnu », mais il resterait dans les journaux du serveur.
 
-Le bloc « Services » de l'accueil montre les appels du jour, le dernier appel et le programme principal des 30 derniers jours.
+Le filtre « Services » de l'accueil montre les appels du jour, le dernier appel et le programme principal des 30 derniers jours.
 
 ### Si rien ne remonte
 
@@ -150,7 +153,7 @@ Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage «
 4. **Les totaux** sont calculés par heure et par jour. Les statistiques lisent ces totaux, et restent donc rapides.
 5. **L'entretien** efface les visites détaillées après 30 jours. Seuls les totaux restent.
 
-À partir de deux sites, une page additionne leurs statistiques. Une personne qui visite deux sites y compte deux fois : Helium ne la reconnaît pas d'un site à l'autre.
+À partir de deux domaines, « Toutes les stats » additionne leurs statistiques. Une personne qui visite deux sites y compte deux fois : Helium ne la reconnaît pas d'un site à l'autre.
 
 | Dossier | Contenu |
 | --- | --- |
@@ -163,21 +166,21 @@ Dans Rocket.Chat, il suffit d'ajouter `https://stats.example.com` au réglage «
 
 ## Cascade
 
-Le bouton en forme de cascade, à côté d'« Admin », montre les passages du jour en direct : page, pays, provenance et programme. Une page en erreur porte son dernier code HTTP connu, comme 404. Chaque site et chaque service se coche ou se décoche. Le choix est gardé dans le navigateur.
+La page « Cascade » montre les passages du jour en direct : page, pays, provenance et programme. Une page en erreur porte son dernier code HTTP connu, comme 404. Elle se filtre par visites ou par appels, et chaque domaine se coche ou se décoche. Le choix est gardé dans le navigateur.
 
 Ni adresse IP, ni identifiant de visiteur, et l'heure s'arrête à la minute. Les visites sont celles déjà enregistrées. Le détail des appels aux services n'est noté que pendant que la page est ouverte, puis effacé après 15 minutes, dès la requête suivante. Il n'est jamais dans les sauvegardes.
 
 ## Pages en erreur
 
-Le bouton « Ignorer les pages en erreur » retire de tous les chiffres affichés les adresses dont le dernier code HTTP est 400 ou plus. Rien n'est effacé : il suffit de l'éteindre pour les retrouver. Leur liste reste visible, et les exports restent complets.
+Dans « Réglages », « Ignorer les pages en erreur » retire de tous les chiffres affichés les adresses dont le dernier code HTTP est 400 ou plus. Rien n'est effacé : il suffit de l'éteindre pour les retrouver. Leur liste reste visible, et les exports restent complets.
 
 Un visiteur est compté sur la page où il arrive. S'il arrive sur une page en erreur, il n'est donc plus compté, même s'il en a vu d'autres ensuite. Le taux de rebond et les pages par visite portent toujours sur toutes les pages.
 
 ## Sauvegarder et restaurer
 
-« Admin » permet de télécharger tous les sites dans un seul fichier, et chaque site a le sien en bas de ses statistiques. Le fichier contient les réglages des sites et leurs totaux. Il ne contient ni le compte, ni les visites détaillées, ni les sels.
+« Réglages », onglet « Données », permet de télécharger tous les domaines dans un seul fichier. Chaque domaine a aussi le sien, dans ses propres réglages. Le fichier contient les réglages des sites et leurs totaux. Il ne contient ni le compte, ni les visites détaillées, ni les sels.
 
-Il se restaure depuis « Admin », y compris sur une autre installation ou un autre type de base :
+Il se restaure depuis ce même onglet, y compris sur une autre installation ou un autre type de base :
 
 - Un site absent est recréé.
 - Seuls les jours absents sont ajoutés. Un jour qui a déjà des visites reste tel quel : rien n'est compté deux fois.
@@ -185,12 +188,12 @@ Il se restaure depuis « Admin », y compris sur une autre installation ou un au
 
 ## Exporter
 
-En bas des statistiques d'un site, « Exporter » télécharge un CSV des totaux par jour : pages, liens, référents, pays,
+Dans les statistiques d'un domaine, « Options » télécharge un CSV des totaux par jour : pages, liens, référents, pays,
 navigateurs… Séparateur `;`, encodage UTF-8. Un texte qui ressemble à une formule de tableur est précédé d'une apostrophe. Ce fichier est fait pour un tableur : pour le relire dans Helium, utilisez la sauvegarde.
 
 ## Importer depuis Umami
 
-Dans Umami, exporter les données d'un site, puis envoyer le zip depuis la page « Admin » de Helium.
+Dans Umami, exporter les données d'un site, puis envoyer le zip depuis « Réglages », onglet « Données », de Helium.
 
 - Seules les visites du domaine principal de l'export sont reprises, pas celles de `localhost` ou d'autres domaines.
 - Seules les visites antérieures aux premières données du site dans Helium sont reprises. Rien n'est donc compté deux fois, même si le fichier est envoyé à nouveau. Pour recommencer, supprimer le site puis refaire l'import.
@@ -242,7 +245,7 @@ L'appel d'un service n'a pas de session. Seuls sont gardés des totaux, par heur
 | Totaux (par page, pays, navigateur…) | Sans limite : ils ne décrivent aucun visiteur |
 
 L'effacement se fait au fil des visites et à chaque consultation des statistiques. Si Helium ne reçoit
-plus aucune requête, il attend la suivante. La tâche cron facultative, à copier depuis « Admin », le garantit
+plus aucune requête, il attend la suivante. La tâche cron facultative, à copier depuis « Réglages », le garantit
 à heure fixe. Elle met aussi à jour la base des pays si elle est installée.
 Une fois le sel effacé, un hash ne peut plus être rapproché d'une IP, et un visiteur ne peut pas être
 suivi d'un jour à l'autre. Les sauvegardes de la base peuvent conserver un ancien sel : `salts` et
@@ -283,6 +286,7 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 
 - [ ] Mise à jour guidée, voire automatique, avec sauvegardes
 - [ ] Alertes : pic de visites, nouvelle page 404, site ou service muet
+- [ ] Mail automatique quand un domaine inconnu envoie des statistiques, un seul par domaine
 - [ ] API
 
 ### Priorité moyenne
@@ -291,7 +295,6 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 - [ ] Lien public en lecture seule
 - [ ] Interface en anglais
 - [ ] Gestion des pages : fusion et suppression
-- [ ] Retirer un usage, site ou service, sans supprimer le domaine
 - [ ] Notes sur le graphique
 - [ ] Plusieurs utilisateurs
 

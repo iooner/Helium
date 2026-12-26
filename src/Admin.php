@@ -18,6 +18,9 @@ final readonly class Admin
     /** Un visiteur est « en ce moment » sur le site s'il a été vu dans les 5 dernières minutes. */
     private const int ACTIVE = 300;
 
+    /** Onglets des réglages. */
+    private const array TABS = ['mesure', 'donnees', 'cron', 'compte'];
+
     private Accounts $accounts;
 
     public function __construct(private App $app)
@@ -34,23 +37,34 @@ final readonly class Admin
         $router->add(['GET'], '/a-propos', fn (Request $request): Response => $this->publicPage($request, 'about', 'À propos'));
         $router->add(['GET'], '/vie-privee', fn (Request $request): Response => $this->publicPage($request, 'privacy', 'Vie privée'));
         $router->add(['GET'], '/admin', $this->protect($this->admin(...)));
-        $router->add(['GET'], '/site/{code}', $this->protect($this->site(...)));
+        $router->add(['GET'], '/admin/{tab}', $this->protect($this->admin(...)));
+        $router->add(['POST'], '/admin/errors', $this->protect($this->ignoreErrors(...)));
         $router->add(['GET'], '/all', $this->protect($this->allSites(...)));
-        // Envoyé par la page des statistiques à sa propre adresse, pour y revenir.
-        foreach (['/', '/all', '/site/{code}'] as $path) {
-            $router->add(['POST'], $path, $this->protect($this->ignoreErrors(...)));
+        $router->add(['GET', 'POST'], '/add', $this->protect($this->addSite(...)));
+        $router->add(['POST'], '/unblock', $this->protect($this->unblockSite(...)));
+        foreach ([
+            '' => $this->site(...),
+            '/install' => $this->integration(...),
+            '/settings' => $this->siteSettings(...),
+            '/export' => $this->export(...),
+            '/backup' => $this->backup(...),
+        ] as $path => $handler) {
+            $router->add(['GET'], "/site/{code}$path", $this->protect($this->withSite($handler)));
         }
-        $router->add(['GET'], '/site/{code}/export', $this->protect($this->export(...)));
-        $router->add(['POST'], '/sites', $this->protect($this->addSite(...)));
-        $router->add(['POST'], '/sites/delete', $this->protect($this->deleteSite(...)));
-        $router->add(['POST'], '/sites/keep', $this->protect($this->keepSite(...)));
-        $router->add(['POST'], '/sites/subdomains', $this->protect($this->adoptSubdomains(...)));
+        foreach ([
+            '/list' => $this->listSite(...),
+            '/ignore' => $this->ignoreSite(...),
+            '/block' => $this->blockSite(...),
+            '/use' => $this->setUse(...),
+            '/subdomains' => $this->adoptSubdomains(...),
+            '/delete' => $this->deleteSite(...),
+        ] as $path => $handler) {
+            $router->add(['POST'], "/site/{code}$path", $this->protect($this->withSite($handler)));
+        }
         $router->add(['POST'], '/account', $this->protect($this->updateAccount(...)));
         $router->add(['GET'], '/cascade', $this->protect($this->cascade(...)));
         $router->add(['GET'], '/cascade/rows', $this->protect($this->cascadeRows(...)));
-        $router->add(['GET'], '/integration', $this->protect($this->integration(...)));
-        $router->add(['GET'], '/backup', $this->protect($this->backup(...)));
-        $router->add(['GET'], '/site/{code}/backup', $this->protect($this->backup(...)));
+        $router->add(['GET'], '/backup', $this->protect(fn (Request $request): Response => $this->backup($request)));
         $router->add(['POST'], '/restore', $this->protect($this->restore(...)));
         $router->add(['POST'], '/import', $this->protect($this->importUmami(...)));
         $router->add(['POST'], '/geoip', $this->protect($this->updateGeoIp(...)));
@@ -73,10 +87,10 @@ final readonly class Admin
                 return Response::redirect($request->basePath . '/');
             }
             if ($request->isTooLarge()) {
-                return $this->back($request, $session, self::tooLarge(), true);
+                return $this->back($request, $session, '/admin/donnees', self::tooLarge(), true);
             }
             if ($request->method === 'POST' && $session->isForged($request)) {
-                return $this->back($request, $session, 'Formulaire expiré. Réessayez.', true);
+                return $this->back($request, $session, '/', 'Formulaire expiré. Réessayez.', true);
             }
 
             try {
@@ -84,6 +98,20 @@ final readonly class Admin
             } catch (\Throwable $e) {
                 return self::failure($e);
             }
+        };
+    }
+
+    /**
+     * Donne au traitement le site de l'adresse, ou répond 404.
+     *
+     * @param callable(Request, Session, array{id: int, code: string, domain: string, last_call_at: int|null, is_listed: int}): Response $handler
+     */
+    private function withSite(callable $handler): \Closure
+    {
+        return function (Request $request, Session $session, string $code) use ($handler): Response {
+            $site = $this->app->sites->findByCode($code);
+
+            return $site === null ? Response::text(404, 'Domaine introuvable') : $handler($request, $session, $site);
         };
     }
 
@@ -218,40 +246,46 @@ final readonly class Admin
         $now = time();
         $this->app->maintain($now);
         $active = $this->app->sessions->active($now - self::ACTIVE);
-        $sites = array_map(static fn (array $site): array => [
+        $uses = $this->app->sites->uses();
+        $pending = $this->app->sites->pending();
+        $sites = array_map(fn (array $site): array => [
             'visitors' => (int) $site['visitors'],
             'views' => (int) $site['views'],
             'calls' => (int) $site['calls'],
             'active' => $active[$site['id']] ?? 0,
-        ] + $site, $this->app->sites->withCounts(strtotime('today', $now), $this->app->settings->ignoresErrors()));
-        $uses = $this->app->sites->uses($now);
-        $services = array_map(
-            fn (array $site): array => ['program' => $this->app->sites->mainProgram($site['id'], $now)] + $site,
-            array_filter($sites, static fn (array $site): bool => $uses[$site['id']]['service']),
-        );
+        ] + $uses[$site['id']] + $site, $this->app->sites->withCounts(strtotime('today', $now), $this->app->settings->ignoresErrors()));
+        $listed = array_filter($sites, static fn (array $site): bool => $site['is_listed'] === 1);
+        $isWaiting = array_column($pending, 'id', 'id');
+        $type = $request->text('type', 7);
+        $type = in_array($type, ['site', 'service'], true) ? $type : '';
 
         return $this->page($request, $session, 'home', [
-            'sites' => $sites,
-            'websites' => array_filter($sites, static fn (array $site): bool => $uses[$site['id']]['site']),
-            'services' => $services,
-            'pending' => $this->app->sites->pending(),
-            'ignoresErrors' => $this->app->settings->ignoresErrors(),
-            'url' => $request->origin . $request->basePath,
+            'nav' => 'home',
+            'type' => $type,
+            'sites' => $listed,
+            'shown' => array_map(
+                fn (array $site): array => [
+                    'program' => $type === 'service' ? $this->app->sites->mainProgram($site['id'], $now) : '',
+                    'missing' => match (true) {
+                        $site['site'] && $site['visitors'] === 0 && !$this->app->sites->hasVisits($site['id']) => 'Aucune visite reçue',
+                        $site['service'] && $site['last_call_at'] === null => 'Aucun appel reçu',
+                        default => null,
+                    },
+                ] + $site,
+                array_filter($listed, static fn (array $site): bool => $type === '' || $site[$type]),
+            ),
+            'pending' => $pending,
+            'ignored' => array_filter($sites, static fn (array $site): bool => $site['is_listed'] === 0 && !isset($isWaiting[$site['id']])),
+            'blocked' => $this->app->sites->blocked(),
         ]);
     }
 
     private function cascade(Request $request, Session $session): Response
     {
-        $uses = $this->app->sites->uses(time());
-        $groups = ['Sites' => [], 'Services' => []];
-        foreach ($this->app->sites->all() as $site) {
-            // Une seule case par domaine, même s'il est les deux.
-            $groups[$uses[$site['id']]['site'] ? 'Sites' : 'Services'][] = $site['domain'];
-        }
-
         return $this->page($request, $session, 'cascade', [
             'title' => 'Cascade',
-            'groups' => array_filter($groups),
+            'nav' => 'cascade',
+            'domains' => array_column($this->app->sites->listed(), 'domain'),
             'script' => 'cascade.js',
         ]);
     }
@@ -272,32 +306,56 @@ final readonly class Admin
         ]);
     }
 
-    /** Codes à copier selon l'usage du domaine. Ceux d'un service contiennent sa clé. */
-    private function integration(Request $request, Session $session): Response
+    /** Codes à copier selon ce que le domaine mesure. Ceux d'un service contiennent sa clé. */
+    private function integration(Request $request, Session $session, array $site): Response
     {
-        $site = $this->app->sites->findByCode($request->text('site', 253));
-        if ($site === null) {
-            return Response::text(404, 'Site introuvable');
-        }
+        $uses = $this->app->sites->uses()[$site['id']];
 
-        $uses = $this->app->sites->uses(time())[$site['id']];
-
-        return $this->page($request, $session, 'integration', [
-            'title' => 'Intégration',
-            'isSite' => $uses['site'],
-            'site' => $site,
+        return $this->domainPage($request, $session, 'integration', $site, [
             'url' => $request->origin . $request->basePath,
             'key' => $uses['service'] ? $this->app->calls()->key($site['domain']) : null,
+            'hasVisits' => $this->app->sites->hasVisits($site['id']),
         ]);
     }
 
-    private function admin(Request $request, Session $session): Response
+    private function siteSettings(Request $request, Session $session, array $site): Response
     {
+        return $this->domainPage($request, $session, 'settings', $site, [
+            'hasVisits' => $this->app->sites->hasVisits($site['id']),
+            'adoptsSubdomains' => $this->app->sites->adoptsSubdomains($site['domain']),
+        ]);
+    }
+
+    /**
+     * Page d'un domaine, sous son titre et ses onglets.
+     *
+     * @param array<string, mixed>|null $site null pour tous les domaines réunis
+     * @param array<string, mixed> $data
+     */
+    private function domainPage(Request $request, Session $session, string $template, ?array $site, array $data): Response
+    {
+        return $this->page($request, $session, $template, $data + [
+            'title' => $site['domain'] ?? 'Tous les domaines',
+            'nav' => 'home',
+            'tab' => $template,
+            'site' => $site,
+            'uses' => $site === null ? null : $this->app->sites->uses()[$site['id']],
+            'domains' => $this->app->sites->listed(),
+        ]);
+    }
+
+    private function admin(Request $request, Session $session, string $tab = self::TABS[0]): Response
+    {
+        if (!in_array($tab, self::TABS, true)) {
+            return Response::text(404, 'Page introuvable');
+        }
+
         return $this->page($request, $session, 'admin', [
-            'title' => 'Admin',
+            'title' => 'Réglages',
+            'nav' => 'admin',
+            'tab' => $tab,
+            'ignoresErrors' => $this->app->settings->ignoresErrors(),
             'email' => $this->accounts->email($session->userId()),
-            'sites' => $this->app->sites->all(),
-            'roots' => $this->app->sites->roots(),
             'hasGeoIp' => $this->app->geoIp->isInstalled(),
             'hasCloudflareCountry' => $this->app->hasCloudflareCountry($request),
             'cron' => sprintf(
@@ -308,29 +366,54 @@ final readonly class Admin
         ]);
     }
 
-    private function site(Request $request, Session $session, string $code): Response
+    private function site(Request $request, Session $session, array $site): Response
     {
-        $site = $this->app->sites->findByCode($code);
-        if ($site === null) {
-            return Response::text(404, 'Site introuvable');
-        }
         $now = time();
         $this->app->maintain($now);
+        $uses = $this->app->sites->uses()[$site['id']];
+        $hasVisits = $this->app->sites->hasVisits($site['id']);
+        $view = $request->text('view', 6);
 
-        $first = $this->app->sites->firstHour($site['id']) ?? $now;
+        return $this->stats($request, $session, $site, $now, [
+            // Sans choix : les visites, sauf si seuls des appels sont reçus.
+            'isCalls' => $uses['service'] && (!$uses['site'] || $view === 'calls' || $view === '' && !$hasVisits && $site['last_call_at'] !== null),
+            'hasVisits' => $hasVisits,
+            'isBoth' => $uses['site'] && $uses['service'],
+            'active' => $this->app->sessions->active($now - self::ACTIVE)[$site['id']] ?? 0,
+        ]);
+    }
+
+    /** Statistiques de tous les domaines de la liste additionnées. */
+    private function allSites(Request $request, Session $session): Response
+    {
+        $now = time();
+        $this->app->maintain($now);
+        $listed = array_column($this->app->sites->listed(), 'id', 'id');
+        $uses = array_intersect_key($this->app->sites->uses(), $listed);
+        $hasSite = in_array(true, array_column($uses, 'site'), true);
+        $hasService = in_array(true, array_column($uses, 'service'), true);
+
+        return $this->stats($request, $session, null, $now, [
+            'isCalls' => $hasService && (!$hasSite || $request->text('view', 6) === 'calls'),
+            'isBoth' => $hasSite && $hasService,
+            'active' => array_sum(array_intersect_key($this->app->sessions->active($now - self::ACTIVE), $listed)),
+        ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function stats(Request $request, Session $session, ?array $site, int $now, array $data): Response
+    {
+        $first = $this->app->sites->firstHour($site['id'] ?? null) ?? $now;
         $period = self::period($request, $now, $first);
         $ignoresErrors = $this->app->settings->ignoresErrors();
-        $stats = new Stats($this->app->db, $site['id'], $period, (int) $request->text('path', 20) ?: null, $ignoresErrors);
+        $path = $site === null ? null : ((int) $request->text('path', 20) ?: null);
 
-        return $this->page($request, $session, 'site', [
-            'title' => $site['domain'],
-            'site' => $site,
-            'isService' => !$this->app->sites->uses($now)[$site['id']]['site'],
+        return $this->domainPage($request, $session, 'site', $site, $data + [
             'period' => $period,
             'first' => date('Y-m-d', $first),
-            'stats' => $stats,
+            'stats' => new Stats($this->app->db, $site['id'] ?? null, $period, $path, $ignoresErrors),
+            'sites' => $site === null ? $this->app->sites->visitors($period, $ignoresErrors) : [],
             'ignoresErrors' => $ignoresErrors,
-            'active' => $this->app->sessions->active($now - self::ACTIVE)[$site['id']] ?? 0,
         ]);
     }
 
@@ -339,47 +422,16 @@ final readonly class Admin
         return Period::choose($request->text('period', 9), $request->text('from', 10), $request->text('to', 10), $now, $first);
     }
 
-    /** Statistiques de tous les sites additionnées. */
-    private function allSites(Request $request, Session $session): Response
+    private function ignoreErrors(Request $request, Session $session): Response
     {
-        $now = time();
-        $this->app->maintain($now);
-        $first = $this->app->sites->firstHour(null) ?? $now;
-        $period = self::period($request, $now, $first);
-        $ignoresErrors = $this->app->settings->ignoresErrors();
+        $isOn = $request->text('on', 1) === '1';
+        $this->app->settings->ignoreErrors($isOn);
 
-        return $this->page($request, $session, 'site', [
-            'title' => 'Tous les sites',
-            'site' => null,
-            'sites' => $this->app->sites->visitors($period, $ignoresErrors),
-            'period' => $period,
-            'first' => date('Y-m-d', $first),
-            'stats' => new Stats($this->app->db, null, $period, ignoresErrors: $ignoresErrors),
-            'ignoresErrors' => $ignoresErrors,
-            'active' => array_sum($this->app->sessions->active($now - self::ACTIVE)),
-        ]);
+        return $this->back($request, $session, '/admin', $isOn ? 'Les pages en erreur ne sont plus comptées.' : 'Les pages en erreur sont comptées.');
     }
 
-    /** Bascule le réglage, puis revient à la page d'où il est envoyé. */
-    private function ignoreErrors(Request $request, Session $session, string ...$params): Response
+    private function export(Request $request, Session $session, array $site): Response
     {
-        $this->app->settings->ignoreErrors($request->text('ignore_errors', 1) === '1');
-        $query = http_build_query(array_filter([
-            'period' => $request->text('period', 9),
-            'from' => $request->text('from', 10),
-            'to' => $request->text('to', 10),
-            'path' => $request->text('path', 20),
-        ]));
-
-        return Response::redirect($request->basePath . $request->path . ($query === '' ? '' : "?$query"));
-    }
-
-    private function export(Request $request, Session $session, string $code): Response
-    {
-        $site = $this->app->sites->findByCode($code);
-        if ($site === null) {
-            return Response::text(404, 'Site introuvable');
-        }
         $now = time();
         $this->app->maintain($now);
         $period = self::period($request, $now, $this->app->sites->firstHour($site['id']) ?? $now);
@@ -397,12 +449,8 @@ final readonly class Admin
     }
 
     /** Sauvegarde d'un site, ou de tous. */
-    private function backup(Request $request, Session $session, ?string $code = null): Response
+    private function backup(Request $request, ?Session $session = null, ?array $site = null): Response
     {
-        $site = $code === null ? null : $this->app->sites->findByCode($code);
-        if ($code !== null && $site === null) {
-            return Response::text(404, 'Site introuvable');
-        }
         $now = time();
         set_time_limit(600);
         $this->app->maintain($now);
@@ -437,51 +485,113 @@ final readonly class Admin
             );
             $this->accounts->update($user, $request->text('email', 254), self::password($request, 'password'));
         } catch (\InvalidArgumentException $e) {
-            return $this->back($request, $session, $e->getMessage(), true);
+            return $this->back($request, $session, '/admin/compte', $e->getMessage(), true);
         }
         $session->logIn($user, $this->accounts->sessionKey($user));
 
-        return $this->back($request, $session, 'Compte mis à jour.');
+        return $this->back($request, $session, '/admin/compte', 'Compte mis à jour.');
     }
 
     private function addSite(Request $request, Session $session): Response
     {
-        try {
-            $isService = $request->text('service', 1) === '1';
-            $domain = $this->app->sites->add($request->text('domain', 255), $isService);
-        } catch (\InvalidArgumentException $e) {
-            return $this->back($request, $session, $e->getMessage(), true);
+        $isPost = $request->method === 'POST';
+        $domain = $request->text('domain', 255);
+        $uses = $isPost ? array_values(array_filter(['site', 'service'], static fn (string $use): bool => $request->text($use, 1) === '1')) : ['site'];
+        $error = null;
+        if ($isPost) {
+            try {
+                $added = $this->app->sites->add($domain, $uses);
+                $session->flash("$added est ajouté. Il reste à l’installer.");
+
+                return Response::redirect($request->basePath . self::siteUrl($added, '/install'));
+            } catch (\InvalidArgumentException $e) {
+                $error = $e->getMessage();
+            }
         }
 
-        if ($isService) {
-            return Response::redirect("$request->basePath/integration?" . http_build_query(['site' => $domain]));
+        return $this->page($request, $session, 'add', [
+            'title' => 'Ajouter un domaine', 'nav' => 'home', 'domain' => $domain, 'uses' => $uses, 'error' => $error,
+        ], $error ? 422 : 200);
+    }
+
+    private function listSite(Request $request, Session $session, array $site): Response
+    {
+        $this->app->sites->list($site['id']);
+
+        return $this->back($request, $session, '/', "$site[domain] est ajouté.");
+    }
+
+    private function ignoreSite(Request $request, Session $session, array $site): Response
+    {
+        $this->app->sites->ignore($site['id']);
+
+        return $this->back($request, $session, '/', "$site[domain] est ignoré. Il reste compté à part, sous la liste.");
+    }
+
+    private function blockSite(Request $request, Session $session, array $site): Response
+    {
+        $this->app->sites->block($site['id']);
+
+        return $this->back($request, $session, '/', "$site[domain] est bloqué. Ses données sont effacées.");
+    }
+
+    private function unblockSite(Request $request, Session $session): Response
+    {
+        $domain = $request->text('domain', 253);
+        $isListed = $request->text('listed', 1) === '1';
+        if (!$this->app->sites->unblock($domain, $isListed)) {
+            return $this->back($request, $session, '/', 'Ce domaine n’est plus bloqué.', true);
         }
 
-        return $this->back($request, $session, "$domain est ajouté. Collez la balise ci-dessous dans ses pages.");
+        return $this->back($request, $session, '/', $isListed ? "$domain est ajouté." : "$domain est ignoré. Il est de nouveau compté, à part.");
     }
 
-    private function deleteSite(Request $request, Session $session): Response
+    private function setUse(Request $request, Session $session, array $site): Response
     {
-        $this->app->sites->delete((int) $request->text('id', 20));
+        $use = $request->text('use', 7);
+        if (!in_array($use, ['site', 'service'], true)) {
+            return Response::text(400, 'Mesure inconnue');
+        }
+        $isOn = $request->text('on', 1) === '1';
+        $page = self::siteUrl($site['code'], $request->text('from', 5) === 'stats' ? '' : '/settings');
+        if (!$this->app->sites->setUse($site['id'], $use, $isOn)) {
+            return $this->back($request, $session, $page, 'Un domaine garde au moins une mesure. Rien n’a été changé.', true);
+        }
+        $name = $use === 'site' ? 'visites' : 'appels';
+        $measured = $use === 'site' ? 'mesurées' : 'mesurés';
 
-        return $this->back($request, $session, 'Site supprimé, avec ses statistiques.');
-    }
-
-    private function keepSite(Request $request, Session $session): Response
-    {
-        $this->app->sites->keep((int) $request->text('id', 20));
-
-        return $this->back($request, $session, 'Site gardé.');
-    }
-
-    private function adoptSubdomains(Request $request, Session $session): Response
-    {
-        $ids = $request->params['sites'] ?? [];
-        $this->app->sites->adoptSubdomains(
-            is_array($ids) ? array_map(intval(...), array_values(array_filter($ids, is_string(...)))) : [],
+        return $this->back(
+            $request,
+            $session,
+            $page,
+            $isOn ? "Les $name sont $measured dès que le code est installé." : "Les $name ne sont plus $measured ici. Les statistiques sont gardées.",
+            undo: [self::siteUrl($site['code'], '/use'), ['use' => $use, 'on' => $isOn ? '0' : '1']],
         );
+    }
 
-        return $this->back($request, $session, 'Choix des sous-domaines enregistré.');
+    private function adoptSubdomains(Request $request, Session $session, array $site): Response
+    {
+        $isOn = $request->text('on', 1) === '1';
+        $this->app->sites->adoptSubdomains($site['id'], $isOn);
+
+        return $this->back(
+            $request,
+            $session,
+            self::siteUrl($site['code'], '/settings'),
+            $isOn ? 'Ses sous-domaines inconnus seront signalés sur l’accueil.' : 'Ses sous-domaines inconnus ne sont plus comptés.',
+        );
+    }
+
+    private function deleteSite(Request $request, Session $session, array $site): Response
+    {
+        $this->app->sites->delete($site['id']);
+
+        return $this->back($request, $session, '/', "$site[domain] est supprimé, avec ses statistiques.");
+    }
+
+    private static function siteUrl(string $code, string $page = ''): string
+    {
+        return '/site/' . rawurlencode($code) . $page;
     }
 
     private function importUmami(Request $request, Session $session): Response
@@ -499,15 +609,15 @@ final readonly class Admin
     {
         $file = $request->file('file');
         if ($file === null) {
-            return $this->back($request, $session, self::tooLarge(), true);
+            return $this->back($request, $session, '/admin/donnees', self::tooLarge(), true);
         }
         // Même si le navigateur ou un proxy abandonne, l'import va au bout.
         ignore_user_abort(true);
         set_time_limit(600);
         try {
-            return $this->back($request, $session, $import($file, time()));
+            return $this->back($request, $session, '/admin/donnees', $import($file, time()));
         } catch (\InvalidArgumentException $e) {
-            return $this->back($request, $session, $e->getMessage(), true);
+            return $this->back($request, $session, '/admin/donnees', $e->getMessage(), true);
         }
     }
 
@@ -528,18 +638,22 @@ final readonly class Admin
         } catch (\RuntimeException $e) {
             error_log('Helium : ' . $e->getMessage());
 
-            return $this->back($request, $session, "La base des pays n'a pas pu être installée. Réessayez plus tard.", true);
+            return $this->back($request, $session, '/admin', "La base des pays n'a pas pu être installée. Réessayez plus tard.", true);
         }
 
-        return $this->back($request, $session, $isUpdated ? 'Base des pays mise à jour.' : 'La base des pays est déjà à jour.');
+        return $this->back($request, $session, '/admin', $isUpdated ? 'Base des pays mise à jour.' : 'La base des pays est déjà à jour.');
     }
 
-    private function back(Request $request, Session $session, string $message, bool $isError = false): Response
+    /**
+     * Revient à une page de Helium, avec un message.
+     *
+     * @param array{string, array<string, string>}|null $undo adresse et champs qui annulent l'action
+     */
+    private function back(Request $request, Session $session, string $page, string $message, bool $isError = false, ?array $undo = null): Response
     {
-        $session->flash($message, $isError);
-        $isHome = in_array($request->path, ['/sites', '/sites/keep'], true) || $request->text('from', 4) === 'home';
+        $session->flash($message, $isError, $undo);
 
-        return Response::redirect($request->basePath . ($isHome ? '/' : '/admin'));
+        return Response::redirect($request->basePath . $page);
     }
 
     /** @param array<string, mixed> $data variables du gabarit */
@@ -550,7 +664,7 @@ final readonly class Admin
         array $data,
         int $status = 200,
     ): Response {
-        $data += ['base' => $request->basePath, 'csrf' => $session?->csrf(), 'isLoggedIn' => $session?->userId() !== null, 'flash' => $session?->takeFlash()];
+        $data += ['nav' => null, 'base' => $request->basePath, 'csrf' => $session?->csrf(), 'isLoggedIn' => $session?->userId() !== null, 'flash' => $session?->takeFlash()];
         $content = self::render($template, $data);
 
         return new Response($status, self::render('layout', $data + ['content' => $content]), self::HEADERS);
@@ -564,6 +678,7 @@ final readonly class Admin
         extract($data);
         ob_start();
         try {
+            require dirname(__DIR__) . '/templates/parts.php';
             require dirname(__DIR__) . "/templates/$template.php";
 
             return ob_get_contents();

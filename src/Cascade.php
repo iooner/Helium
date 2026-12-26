@@ -74,14 +74,14 @@ final readonly class Cascade
             'SELECT h.id, h.created_at, w.domain, p.path, p.is_event, p.status, h.country, r.ref, h.new_session, b.name AS program
              FROM hits h JOIN sites w ON w.id = h.site_id JOIN paths p ON p.id = h.path_id
              LEFT JOIN refs r ON r.id = h.ref_id LEFT JOIN browsers b ON b.id = h.browser_id
-             WHERE h.site_id IN (SELECT id FROM sites) AND h.created_at >= ? ORDER BY h.created_at DESC, h.id DESC LIMIT ' . self::LIMIT,
+             WHERE h.site_id IN (SELECT id FROM sites WHERE is_listed = 1) AND h.created_at >= ? ORDER BY h.created_at DESC, h.id DESC LIMIT ' . self::LIMIT,
             [$since],
         )->fetchAll();
         $calls = $this->db->run(
             'SELECT c.id, c.created_at, w.domain, p.path, p.is_event, p.status, c.country, NULL AS ref, 0 AS new_session, g.name AS program
              FROM recent_calls c JOIN sites w ON w.id = c.site_id JOIN paths p ON p.id = c.path_id
              LEFT JOIN programs g ON g.id = c.program_id
-             WHERE c.created_at >= ? AND c.created_at > ? ORDER BY c.created_at DESC, c.id DESC LIMIT ' . self::LIMIT,
+             WHERE w.is_listed = 1 AND c.created_at >= ? AND c.created_at > ? ORDER BY c.created_at DESC, c.id DESC LIMIT ' . self::LIMIT,
             [$since, $now - self::RETENTION],
         )->fetchAll();
         $rows = [...$visits, ...$calls];

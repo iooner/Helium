@@ -1,107 +1,140 @@
-<main>
-    <h1>Mes sites</h1>
-    <?php if ($flash): ?>
-        <p class="notice<?= $flash[1] ? ' error' : '' ?>" role="<?= $flash[1] ? 'alert' : 'status' ?>"><?= $e($flash[0]) ?></p>
-    <?php endif ?>
+<?php
+$types = ['' => 'Tous', 'site' => 'Sites', 'service' => 'Services'];
+$count = static fn (string $key): int => count(array_filter($sites, static fn (array $site): bool => $key === '' || $site[$key]));
+$sum = static fn (string $key): string => $number(array_sum(array_column($sites, $key)));
+$plural = static fn (int $count, string $word): string => $count . " $word" . ($count > 1 ? 's' : '');
+/** Nom du domaine, et ce qui lui manque. */
+$name = static function (array $site) use ($e, $siteUrl, $type): void { ?>
+    <a href="<?= $siteUrl($site['code'], query: $type === 'service' && $site['site'] ? ['view' => 'calls'] : []) ?>"><?= $e($site['domain']) ?></a><?php
+    if ($site['missing'] !== null): ?><small><?= $site['missing'] ?> · <a href="<?= $siteUrl($site['code'], '/install') ?>">Vérifier l’installation</a></small><?php endif;
+};
+?>
+<main class="stack">
+    <div class="title">
+        <h1>Domaines</h1>
+        <div class="acts">
+            <?php if (count($sites) > 1): ?><a class="button quiet" href="<?= $e($base) ?>/all">Toutes les stats</a><?php endif ?>
+            <a class="button" href="<?= $e($base) ?>/add"><?= $icon('plus') ?>Ajouter un domaine</a>
+        </div>
+    </div>
 
-    <div id="pending" data-live>
+    <div id="pending" class="stack" data-live>
         <?php foreach ($pending as $site): ?>
-            <div class="notice pending">
-                <p><strong><?= $e($site['domain']) ?></strong> a été ajouté automatiquement.</p>
-                <form method="post" action="<?= $e($base) ?>/sites/keep">
-                    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-                    <input type="hidden" name="id" value="<?= $e($site['id']) ?>">
-                    <button>Garder</button>
-                </form>
-                <form method="post" action="<?= $e($base) ?>/sites/delete">
-                    <input type="hidden" name="from" value="home">
-                    <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-                    <input type="hidden" name="id" value="<?= $e($site['id']) ?>">
-                    <button class="danger">Supprimer</button>
-                </form>
+            <div class="notice">
+                <p><strong><?= $e($site['domain']) ?></strong> envoie des visites. Que faut-il en faire ?
+                    <small>Ignorer : compté à part, hors de vos totaux. Bloquer : ce qui est reçu est effacé, la suite est refusée.</small></p>
+                <?= $action($siteUrl($site['domain'], '/list'), 'Ajouter', about: $site['domain']) ?>
+                <?= $action($siteUrl($site['domain'], '/ignore'), 'Ignorer', 'quiet', about: $site['domain']) ?>
+                <?= $action($siteUrl($site['domain'], '/block'), 'Bloquer', 'danger', about: $site['domain']) ?>
             </div>
         <?php endforeach ?>
     </div>
 
-    <?php if ($websites): ?>
-        <?php $counters = ['active' => 'En ce moment', 'visitors' => 'Visiteurs aujourd’hui', 'views' => 'Pages vues aujourd’hui'] ?>
+    <?php if (!$sites): ?>
+        <div class="void">
+            <h2>Aucun domaine pour l’instant</h2>
+            <p>Ajoutez un site ou un service : Helium vous donne ensuite le code à copier.</p>
+        </div>
+    <?php else: ?>
         <dl id="totals" class="counters" data-live>
-            <?php foreach ($counters as $key => $label): ?>
-                <div class="<?= $key ?>"><dt><?= $label ?></dt><dd><?= $number(array_sum(array_column($websites, $key))) ?></dd></div>
-            <?php endforeach ?>
+            <?php if ($count('site')): ?>
+                <div class="active"><dt>En ce moment</dt><dd><?= $sum('active') ?></dd></div>
+                <div><dt>Visiteurs aujourd’hui</dt><dd><?= $sum('visitors') ?></dd></div>
+                <div><dt>Pages vues aujourd’hui</dt><dd><?= $sum('views') ?></dd></div>
+            <?php endif ?>
+            <?php if ($count('service')): ?><div><dt>Appels aujourd’hui</dt><dd><?= $sum('calls') ?></dd></div><?php endif ?>
         </dl>
 
-        <?php if (count($sites) > 1): ?>
-            <p class="all"><a class="button quiet" href="<?= $e($base) ?>/all">Stats de tous les sites</a></p>
-        <?php endif ?>
-        <div class="options">
-            <label class="check switch"><input id="live" type="checkbox" role="switch" checked> Classement en direct</label>
-            <?php require __DIR__ . '/errors.php' ?>
-        </div>
-        <table id="ranking" class="sites">
-            <thead>
-                <tr>
-                    <?php foreach (['site' => 'Site', 'active' => 'En ce moment', 'visitors' => 'Visiteurs', 'views' => 'Pages vues'] as $key => $label): ?>
-                        <th><button type="button" data-sort="<?= $key ?>"><?= $label ?></button></th>
-                    <?php endforeach ?>
-                </tr>
-            </thead>
-            <tbody id="rows" data-live>
-            <?php foreach ($websites as $site): ?>
-                <tr data-id="<?= $e($site['id']) ?>">
-                    <th><a href="<?= $e($base) ?>/site/<?= $e(rawurlencode($site['code'])) ?>"><?= $e($site['domain']) ?></a></th>
-                    <?php foreach ($counters as $key => $label): ?><td><?= $number($site[$key]) ?></td><?php endforeach ?>
-                </tr>
-            <?php endforeach ?>
-            </tbody>
-        </table>
-    <?php endif ?>
-
-    <div id="services" data-live>
-        <?php if ($services): ?>
-            <section>
-                <h2>Services</h2>
-                <table class="sites">
-                    <thead><tr><th>Service</th><th>Appels aujourd’hui</th><th>Dernier appel</th><th>Programme principal</th></tr></thead>
-                    <tbody>
-                    <?php foreach ($services as $site): ?>
+        <div>
+            <div class="bar">
+                <?php if ($count('site') && $count('service')): ?>
+                    <nav class="seg full" aria-label="Domaines affichés">
+                        <?php foreach ($types as $key => $label): ?>
+                            <a href="<?= $e($base) ?>/<?= $key === '' ? '' : "?type=$key" ?>"<?= $type === $key ? ' aria-current="true"' : '' ?>><?= $label ?> (<?= $count($key) ?>)</a>
+                        <?php endforeach ?>
+                    </nav>
+                <?php endif ?>
+                <?php if ($type !== 'service'): ?>
+                    <label class="live">Classement en direct <input id="live" class="switch" type="checkbox" role="switch" autocomplete="off" checked></label>
+                <?php endif ?>
+            </div>
+            <?php if ($type === 'service'): ?>
+                <table class="list calls">
+                    <thead><tr><th scope="col">Domaine</th><th scope="col">Appels</th><th scope="col">Dernier appel</th><th scope="col">Programme principal</th><td></td></tr></thead>
+                    <tbody id="rows" data-live>
+                    <?php foreach ($shown as $site): ?>
                         <tr>
-                            <th><a href="<?= $e($base) ?>/site/<?= $e(rawurlencode($site['code'])) ?>"><?= $e($site['domain']) ?></a></th>
-                            <td><?= $number($site['calls']) ?></td>
-                            <td><?= $site['last_call_at'] === null ? 'Aucun' : $e(Helium\Text::moment($site['last_call_at'], time())) ?></td>
-                            <td><?= $e($site['program'] ?: '–') ?></td>
+                            <th scope="row"><?php $name($site) ?></th>
+                            <td data-label="Appels"><?= $number($site['calls']) ?></td>
+                            <td data-label="Dernier appel"><?= $site['last_call_at'] === null ? 'Aucun' : $e(Helium\Text::moment($site['last_call_at'], time())) ?></td>
+                            <td data-label="Programme"><?= $e($site['program'] ?: '–') ?></td>
+                            <td><a class="round bare" href="<?= $siteUrl($site['code'], '/settings') ?>" title="Réglages" aria-label="<?= $e("Réglages de $site[domain]") ?>"><?= $icon('settings') ?></a></td>
                         </tr>
                     <?php endforeach ?>
                     </tbody>
                 </table>
-            </section>
-        <?php endif ?>
-    </div>
-
-    <form class="row add" method="post" action="<?= $e($base) ?>/sites">
-        <input type="hidden" name="csrf" value="<?= $e($csrf) ?>">
-        <label for="domain">Domaine à suivre</label>
-        <input id="domain" name="domain" placeholder="exemple.fr" autocapitalize="none" spellcheck="false" required>
-        <button>Ajouter un site</button>
-        <button class="link" name="service" value="1">Ajouter un service, sans page HTML</button>
-    </form>
-    <p class="help">Un domaine peut être les deux : ajoutez-le avec chaque bouton.</p>
-
-    <?php if ($sites): ?>
-        <section>
-            <h2>Intégration</h2>
-            <?php if ($websites) { require __DIR__ . '/snippets.php'; } ?>
-            <?php if ($services): ?>
-                <h3>Service</h3>
-                <p>Pour une API, un flux, un script ou une tâche planifiée, sans page HTML. Helium y compte des appels, pas des visiteurs. Exemples en PHP et en curl, avec une clé propre à chaque domaine.</p>
-                <form class="row" action="<?= $e($base) ?>/integration">
-                    <label for="site">Domaine</label>
-                    <select id="site" name="site">
-                        <?php foreach ($services as $site): ?><option value="<?= $e($site['code']) ?>"><?= $e($site['domain']) ?></option><?php endforeach ?>
-                    </select>
-                    <button>Voir le code</button>
-                </form>
+            <?php else: ?>
+                <table id="ranking" class="list">
+                    <thead><tr>
+                        <?php foreach (['site' => 'Domaine', 'active' => 'En ce moment', 'visitors' => 'Visiteurs', 'views' => 'Pages vues', 'calls' => 'Appels'] as $key => $label): ?>
+                            <th scope="col"><button type="button" data-sort="<?= $key ?>"><?= $label ?></button></th>
+                        <?php endforeach ?>
+                        <td></td>
+                    </tr></thead>
+                    <tbody id="rows" data-live>
+                    <?php foreach ($shown as $site): ?>
+                        <tr data-id="<?= $e($site['id']) ?>">
+                            <th scope="row"><?php $name($site) ?></th>
+                            <?php foreach (['active' => 'En direct', 'visitors' => 'Visiteurs', 'views' => 'Pages vues', 'calls' => 'Appels'] as $key => $label): ?>
+                                <td data-label="<?= $label ?>"><?= $site[$key === 'calls' ? 'service' : 'site'] ? $number($site[$key]) : '–' ?></td>
+                            <?php endforeach ?>
+                            <td><a class="round bare" href="<?= $siteUrl($site['code'], '/settings') ?>" title="Réglages" aria-label="<?= $e("Réglages de $site[domain]") ?>"><?= $icon('settings') ?></a></td>
+                        </tr>
+                    <?php endforeach ?>
+                    </tbody>
+                </table>
             <?php endif ?>
-        </section>
+        </div>
+    <?php endif ?>
+
+    <?php if ($ignored || $blocked): ?>
+        <details class="aside">
+            <summary><?= implode(', ', array_filter([
+                $ignored ? $plural(count($ignored), 'domaine') . (count($ignored) > 1 ? ' ignorés' : ' ignoré') : '',
+                $blocked ? ($ignored ? count($blocked) : $plural(count($blocked), 'domaine')) . (count($blocked) > 1 ? ' bloqués' : ' bloqué') : '',
+            ])) ?></summary>
+            <?php foreach ($ignored as $site): ?>
+                <div class="set">
+                    <div>
+                        <strong><a href="<?= $siteUrl($site['code']) ?>"><?= $e($site['domain']) ?></a></strong>
+                        <span class="soft">Ignoré, <?= $plural($site['visitors'], 'visiteur') ?> aujourd’hui</span>
+                    </div>
+                    <div class="acts">
+                        <?= $action($siteUrl($site['code'], '/list'), 'Ajouter', 'quiet', about: $site['domain']) ?>
+                        <button type="button" class="danger" popovertarget="block-<?= $site['id'] ?>" aria-label="<?= $e("Bloquer $site[domain]") ?>">Bloquer</button>
+                    </div>
+                    <div id="block-<?= $site['id'] ?>" class="confirm" popover role="dialog" aria-labelledby="block-title-<?= $site['id'] ?>">
+                        <h2 id="block-title-<?= $site['id'] ?>">Bloquer <?= $e($site['domain']) ?> ?</h2>
+                        <p>Ses statistiques seront effacées et ses envois refusés.</p>
+                        <div class="acts">
+                            <?= $action($siteUrl($site['code'], '/block'), 'Effacer et bloquer', 'danger') ?>
+                            <button type="button" class="quiet" popovertarget="block-<?= $site['id'] ?>" popovertargetaction="hide" autofocus>Annuler</button>
+                        </div>
+                    </div>
+                </div>
+            <?php endforeach ?>
+            <?php foreach ($blocked as $domain => $at): ?>
+                <div class="set">
+                    <div>
+                        <strong><?= $e($domain) ?></strong>
+                        <span class="soft">Bloqué<?= $at === null ? '' : ' le ' . date('d/m/Y', $at) ?>, aucune donnée gardée</span>
+                    </div>
+                    <div class="acts">
+                        <?= $action($e("$base/unblock"), 'Ajouter', 'quiet', ['domain' => $domain, 'listed' => '1'], $domain) ?>
+                        <?= $action($e("$base/unblock"), 'Ignorer', 'quiet', ['domain' => $domain, 'listed' => '0'], $domain) ?>
+                    </div>
+                </div>
+            <?php endforeach ?>
+        </details>
     <?php endif ?>
 </main>

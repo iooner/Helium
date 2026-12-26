@@ -77,12 +77,13 @@ final class Session
         return !hash_equals($this->csrf(), $request->text('csrf', 64));
     }
 
-    public function flash(string $message, bool $isError = false): void
+    /** @param array{string, array<string, string>}|null $undo adresse et champs du formulaire qui annule l'action */
+    public function flash(string $message, bool $isError = false, ?array $undo = null): void
     {
-        $_SESSION['flash'] = [$message, $isError];
+        $_SESSION['flash'] = [$message, $isError, $undo];
     }
 
-    /** @return array{string, bool}|null message et vrai pour une erreur, affichés une seule fois */
+    /** @return array{string, bool, array{string, array<string, string>}|null}|null message, vrai pour une erreur, et de quoi l'annuler, affichés une seule fois */
     public function takeFlash(): ?array
     {
         $flash = $_SESSION['flash'] ?? null;

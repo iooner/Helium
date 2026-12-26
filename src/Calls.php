@@ -51,6 +51,10 @@ final readonly class Calls
         if ($site === null) {
             return false;
         }
+        if (!Sites::accepts($site['settings'], 'service')) {
+            // Mesure coupée : ce n'est pas une erreur du service, dont le code peut rester en place.
+            return true;
+        }
         $path = Text::path($path);
         $references = new References($this->db);
         if (!$references->hasRoom($site['id'], $path, PathKind::Call)) {

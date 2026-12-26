@@ -15,7 +15,7 @@ final class CascadeTest extends DatabaseTestCase
     {
         parent::setUp();
         $this->app->sites->add('example.org');
-        $this->app->sites->add('api.example.org');
+        $this->app->sites->add('api.example.org', ['service']);
     }
 
     public function testVisitsAreShownWithoutIdentifier(): void
@@ -75,6 +75,15 @@ final class CascadeTest extends DatabaseTestCase
         $this->app->maintain(self::NOON + 5 + 900);
         self::assertSame(0, $this->countRows('recent_calls'));
         self::assertSame(3, $this->app->db->run('SELECT SUM(total) FROM hit_counts')->fetchColumn() + 0);
+    }
+
+    public function testOnlyListedDomainsAreShown(): void
+    {
+        $this->app->cascade()->keepOpen(self::NOON);
+        $this->hit(['p' => '/']);
+        $this->call('/');
+        $this->app->db->run('UPDATE sites SET is_listed = 0');
+        self::assertSame([], $this->app->cascade()->rows(null, self::NOON));
     }
 
     public function testNotedCallsAreLimited(): void

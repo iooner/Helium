@@ -80,14 +80,14 @@ final class CollectorTest extends DatabaseTestCase
 
     public function testRepeatedWwwIsNotASubdomain(): void
     {
-        $this->app->sites->adoptSubdomains([$this->app->sites->findByDomain('example.org')['id']]);
+        $this->app->sites->adoptSubdomains($this->app->sites->findByDomain('example.org')['id'], true);
         self::assertNull($this->app->collector()->collect(new Request(
             'POST',
             '/c',
             ['p' => '/'],
             ['user-agent' => 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'origin' => 'https://www.www.example.org'],
         ), time()));
-        self::assertSame(['example.org'], array_column($this->app->sites->all(), 'domain'));
+        self::assertSame(1, $this->countRows('sites'));
     }
 
     public function testForgottenSubdomainIsAddedOnRequest(): void
@@ -101,19 +101,20 @@ final class CollectorTest extends DatabaseTestCase
 
         $parent = $sites->findByDomain('example.org')['id'];
         $this->app->db->run('UPDATE sites SET settings = ? WHERE id = ?', ['{"collect":{"system":false}}', $parent]);
-        $sites->adoptSubdomains([$parent]);
+        $sites->adoptSubdomains($parent, true);
         self::assertNull($visit('www.toto.example.org'));
         self::assertNull($visit('toto.example.org'));
         self::assertSame('site', $visit('pirate-example.org'));
         self::assertSame('site', $visit('org'));
         self::assertSame(['toto.example.org'], array_column($sites->pending(), 'domain'));
-        self::assertSame(['example.org'], array_column($sites->roots(), 'domain'));
+        self::assertSame(['example.org'], array_column($sites->listed(), 'domain'));
         self::assertSame(2, $this->countRows('hits'));
         $toto = $sites->findByDomain('toto.example.org');
         self::assertSame(['system' => false], $toto['settings']['collect'], 'réglages de collecte hérités');
 
-        $sites->keep($toto['id']);
+        $sites->list($toto['id']);
         self::assertSame([], $sites->pending());
+        self::assertCount(2, $sites->listed());
 
         $sites->delete($toto['id']);
         self::assertSame('site', $visit('toto.example.org'), 'un site supprimé ne revient pas');
@@ -125,8 +126,63 @@ final class CollectorTest extends DatabaseTestCase
         }
         self::assertCount(20, $sites->pending(), 'ajouts bornés');
 
-        $sites->adoptSubdomains([]);
+        $sites->adoptSubdomains($parent, false);
         self::assertSame('site', $visit('autre.example.org'));
+    }
+
+    public function testSubdomainIsIgnoredThenBlockedThenBack(): void
+    {
+        $sites = $this->app->sites;
+        $sites->adoptSubdomains($sites->findByDomain('example.org')['id'], true);
+        $visit = fn (): ?string => $this->app->collector()->collect(
+            new Request('GET', '/c', ['p' => '/'], ['user-agent' => self::AGENT, 'origin' => 'https://toto.example.org'], self::IP),
+            self::NOON,
+        );
+        $visit();
+        $id = $sites->findByDomain('toto.example.org')['id'];
+        $sites->ignore($id);
+        self::assertSame([], $sites->pending());
+        self::assertNull($visit(), 'toujours compté');
+        $this->app->maintain(self::NOON);
+        self::assertNull($sites->firstHour(null), 'hors des totaux');
+        self::assertNotNull($sites->firstHour($id));
+
+        // Une sauvegarde garde l'état.
+        $file = tempnam(sys_get_temp_dir(), 'helium');
+        file_put_contents($file, $this->app->backup()->create(null, self::NOON));
+        $this->app->db->run('DELETE FROM sites');
+        $this->app->backup()->restore($file, self::NOON);
+        unlink($file);
+        self::assertSame([['example.org'], []], [array_column($sites->listed(), 'domain'), $sites->pending()]);
+        $id = $sites->findByDomain('toto.example.org')['id'];
+
+        $sites->block($id);
+        self::assertSame(['toto.example.org'], array_keys($sites->blocked()));
+        self::assertSame('site', $visit());
+        self::assertSame(0, $this->countRows('hit_counts'), 'données effacées');
+
+        self::assertFalse($sites->unblock('autre.example.org', true));
+        self::assertTrue($sites->unblock('toto.example.org', false));
+        self::assertSame([], $sites->blocked());
+        self::assertNull($visit());
+        self::assertCount(1, $sites->listed());
+
+        // Un domaine de la liste ne se bloque pas : il se supprime.
+        $sites->list($sites->findByDomain('toto.example.org')['id']);
+        $sites->block($sites->findByDomain('toto.example.org')['id']);
+        self::assertCount(2, $sites->listed());
+    }
+
+    /** Avant la version 42, les sous-domaines refusés étaient dans une liste sans date. */
+    public function testFormerListOfRefusedSubdomainsStillWorks(): void
+    {
+        $sites = $this->app->sites;
+        $this->app->db->run('UPDATE sites SET settings = ?', ['{"subdomains":true,"ignored":["toto.example.org","titi.example.org"]}']);
+        self::assertNull($sites->findForVisit('toto.example.org'));
+        self::assertSame(['titi.example.org' => null, 'toto.example.org' => null], $sites->blocked());
+        $sites->add('toto.example.org');
+        self::assertSame(['titi.example.org' => null], $sites->blocked());
+        self::assertNotNull($sites->findForVisit('toto.example.org'));
     }
 
     public function testNoTableContainsIpOrUserAgent(): void

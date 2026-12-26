@@ -6,8 +6,8 @@ namespace Helium;
 
 final readonly class Sites
 {
-    /** Sans visite depuis ce délai, un domaine appelé, ou ajouté comme service, est un service. */
-    private const int SERVICE_AFTER = 30 * 86400;
+    /** Une visite ou un appel plus ancien ne suffit plus à donner un usage à un domaine. */
+    private const int RECENT = 30 * 86400;
 
     /** Sous-domaines ajoutés d'office et pas encore gardés, par site : borne les ajouts dus à de fausses visites. */
     private const int MAX_PENDING = 20;
@@ -122,31 +122,40 @@ final readonly class Sites
     }
 
     /**
-     * Services : domaines qui ne reçoivent que des appels. Sans aucune donnée, la façon dont ils ont été ajoutés décide.
+     * Usages de chaque domaine : site, service, ou les deux. Le choix fait à l'ajout compte toujours, les données reçues le complètent :
+     * une visite récente en fait aussi un site, un appel récent aussi un service. Sans choix ni donnée récente, un domaine déjà
+     * appelé est un service, et les autres sont des sites.
      *
-     * @return array<int, string> identifiant => programme qui appelle le plus, vide s'il n'est pas connu
+     * @return array<int, array{site: bool, service: bool}> par identifiant, toujours au moins un usage
      */
-    public function services(int $now): array
+    public function uses(int $now): array
     {
-        $since = $now - self::SERVICE_AFTER;
+        $since = $now - self::RECENT;
         $sites = $this->db->run(
-            'SELECT id, settings, last_call_at FROM sites
-             WHERE NOT EXISTS (SELECT 1 FROM hit_counts c WHERE c.site_id = sites.id AND c.hour >= ? AND c.entries > 0)',
+            'SELECT id, settings, last_call_at,
+                    CASE WHEN EXISTS (SELECT 1 FROM hit_counts c WHERE c.site_id = sites.id AND c.hour >= ? AND c.entries > 0) THEN 1 ELSE 0 END AS visited
+             FROM sites',
             [$since],
         )->fetchAll();
-        $programs = [];
-        foreach ($sites as ['id' => $id, 'settings' => $settings, 'last_call_at' => $lastCall]) {
-            if ($lastCall === null && !(json_decode($settings, true)['service'] ?? false)) {
-                continue;
-            }
-            $programs[$id] = (string) $this->db->value(
-                'SELECT p.name FROM program_stats s JOIN programs p ON p.id = s.program_id
-                 WHERE s.site_id = ? AND s.day >= ? GROUP BY p.name ORDER BY SUM(s.uniques) DESC, p.name LIMIT 1',
-                [$id, date('Y-m-d', $since)],
-            );
+        $uses = [];
+        foreach ($sites as ['id' => $id, 'settings' => $settings, 'last_call_at' => $lastCall, 'visited' => $isVisited]) {
+            $chosen = json_decode($settings, true);
+            $isSite = ($chosen['site'] ?? false) || $isVisited;
+            $isService = ($chosen['service'] ?? false) || $lastCall !== null && ($lastCall >= $since || !$isSite);
+            $uses[$id] = ['site' => $isSite || !$isService, 'service' => $isService];
         }
 
-        return $programs;
+        return $uses;
+    }
+
+    /** Programme qui appelle le plus un service depuis 30 jours, vide s'il n'est pas connu. */
+    public function mainProgram(int $id, int $now): string
+    {
+        return (string) $this->db->value(
+            'SELECT p.name FROM program_stats s JOIN programs p ON p.id = s.program_id
+             WHERE s.site_id = ? AND s.day >= ? GROUP BY p.name ORDER BY SUM(s.uniques) DESC, p.name LIMIT 1',
+            [$id, date('Y-m-d', $now - self::RECENT)],
+        );
     }
 
     /** Retrouve l'heure du dernier appel dans les totaux restaurés. */
@@ -174,6 +183,22 @@ final readonly class Sites
         return array_map(static fn (array $row): array => ['count' => (int) $row['count']] + $row, $rows);
     }
 
+    /**
+     * Heure de la première donnée d'un site, ou de tous. Une recherche par site suit l'index, sans lire tous les totaux.
+     *
+     * @param int|null $siteId null pour tous les sites
+     */
+    public function firstHour(?int $siteId): ?int
+    {
+        return $this->db->value(
+            'SELECT MIN(f.hour) FROM (
+                 SELECT (SELECT MIN(c.hour) FROM hit_counts c WHERE c.site_id = s.id) AS hour FROM sites s'
+                 . ($siteId === null ? '' : ' WHERE s.id = ?') . '
+             ) f',
+            $siteId === null ? [] : [$siteId],
+        );
+    }
+
     /** @return array{id: int, code: string, domain: string, last_call_at: int|null}|null */
     public function findByCode(string $code): ?array
     {
@@ -181,7 +206,8 @@ final readonly class Sites
     }
 
     /**
-     * Déclare un site à partir de son domaine ou de n'importe laquelle de ses URL.
+     * Déclare un site ou un service à partir de son domaine ou de n'importe laquelle de ses URL.
+     * Un domaine déjà suivi pour l'autre usage a ensuite les deux.
      *
      * @return string domaine retenu
      */
@@ -196,14 +222,23 @@ final readonly class Sites
         if (!self::isValid($domain)) {
             throw new \InvalidArgumentException('Domaine invalide. Exemple attendu : exemple.fr');
         }
-        if ($this->findByDomain($domain) !== null) {
-            throw new \InvalidArgumentException("$domain est déjà suivi.");
+        $use = $isService ? 'service' : 'site';
+        $known = $this->findByDomain($domain);
+        if ($known !== null) {
+            $uses = $this->uses(time())[$known['id']];
+            if ($uses[$use]) {
+                throw new \InvalidArgumentException("$domain est déjà suivi comme $use.");
+            }
+            // L'usage actuel n'est peut-être que déduit : il est enregistré aussi, pour ne pas disparaître.
+            $this->configure($known['id'], static fn (array $settings): array => ['site' => true, 'service' => true] + $settings);
+
+            return $domain;
         }
 
-        $this->db->transaction(function () use ($domain, $isService): void {
+        $this->db->transaction(function () use ($domain, $use): void {
             $this->db->run(
                 'INSERT INTO sites (account_id, code, domain, settings, created_at) VALUES (?, ?, ?, ?, ?)',
-                [Accounts::ensure($this->db), $domain, $domain, $isService ? '{"service":true}' : '{}', time()],
+                [Accounts::ensure($this->db), $domain, $domain, json_encode([$use => true]), time()],
             );
         });
 
@@ -225,6 +260,7 @@ final readonly class Sites
             $settings = array_filter([
                 'auto' => ($settings['auto'] ?? false) === true,
                 'subdomains' => ($settings['subdomains'] ?? false) === true,
+                'site' => ($settings['site'] ?? false) === true,
                 'service' => ($settings['service'] ?? false) === true,
                 'collect' => array_filter((array) ($settings['collect'] ?? []), is_bool(...)),
                 'ignored' => array_values(array_filter((array) ($settings['ignored'] ?? []), is_string(...))),

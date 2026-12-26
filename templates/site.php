@@ -65,7 +65,7 @@ $called = ['Appels', ...array_keys($callers)];
 
 /** Ligne d'adresse : code HTTP s'il sort de l'ordinaire, puis chemin ou variante lisible. */
 $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $site, $period, $number): void { ?>
-    <a href="<?= $siteUrl($row['code'], ['period' => $period->key, 'path' => $row['id']]) ?>" title="<?= $e($isVariant ? $row['label'] : $row['title']) ?>"><?php
+    <a href="<?= $siteUrl($row['code'], $period->query() + ['path' => $row['id']]) ?>" title="<?= $e($isVariant ? $row['label'] : $row['title']) ?>"><?php
         if (!in_array($row['status'], [0, 200, 304], true)): ?><span class="status<?= $row['status'] >= 400 ? ' failed' : '' ?>"><?= $row['status'] ?></span> <?php endif;
         echo $e($isVariant ? Helium\Text::describe(Helium\Text::split($row['label'])[1]) : $row['label']) ?><?php if ($site === null && !$isVariant && !str_starts_with($row['label'], $row['domain'])): ?> <small><?= $e($row['domain']) ?></small><?php endif ?></a>
     <strong><?= $number($row['count']) ?></strong>
@@ -86,6 +86,14 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
             <a href="<?= $url(['period' => $key] + ($pathId ? ['path' => $pathId] : [])) ?>"<?= $key === $period->key ? ' aria-current="true"' : '' ?>><?= $e($label) ?></a>
         <?php endforeach ?>
     </nav>
+    <form class="dates">
+        <input type="hidden" name="period" value="custom">
+        <?php if ($pathId): ?><input type="hidden" name="path" value="<?= $pathId ?>"><?php endif ?>
+        <?php foreach (['from' => 'Du', 'to' => 'au'] as $name => $label): ?>
+            <label><?= $label ?> <input type="date" name="<?= $name ?>" value="<?= max($first, $period->days()[$name]) ?>" min="<?= $first ?>" max="<?= date('Y-m-d') ?>" required></label>
+        <?php endforeach ?>
+        <button<?= $period->key === 'custom' ? '' : ' class="quiet"' ?>>Afficher</button>
+    </form>
     <?php require __DIR__ . '/errors.php' ?>
 
     <?php if ($filter): ?>
@@ -95,9 +103,9 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
                 <a class="button" href="<?= $e(Helium\Text::url($site['domain'], $filter['path'])) ?>" target="_blank" rel="noopener">Ouvrir la page ↗</a>
             <?php endif ?>
             <?php if ($filter['base_id'] !== null): ?>
-                <a class="button quiet" href="<?= $url(['period' => $period->key, 'path' => $filter['base_id']]) ?>">Toutes les variantes</a>
+                <a class="button quiet" href="<?= $url($period->query() + ['path' => $filter['base_id']]) ?>">Toutes les variantes</a>
             <?php endif ?>
-            <a class="button quiet" href="<?= $url(['period' => $period->key]) ?>">Tout le site</a>
+            <a class="button quiet" href="<?= $url($period->query()) ?>">Tout le site</a>
         </div>
     <?php endif ?>
 
@@ -166,7 +174,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
                                 <?php if (isset($row['id'])): ?>
                                     <?php $address($row, $name === 'Variantes') ?>
                                 <?php elseif (isset($row['code'])): ?>
-                                    <a href="<?= $siteUrl($row['code'], ['period' => $period->key]) ?>"><?= $e($row['label']) ?></a>
+                                    <a href="<?= $siteUrl($row['code'], $period->query()) ?>"><?= $e($row['label']) ?></a>
                                     <strong><?= $number($row['count']) ?></strong>
                                 <?php else: ?>
                                     <span title="<?= $e($row['label']) ?>"><?= $e($row['label']) ?></span>
@@ -180,7 +188,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
                                         <ul>
                                             <?php foreach (array_slice($list, 0, 10) as $item): ?><li><?php $address($item, true) ?></li><?php endforeach ?>
                                         </ul>
-                                        <?php if (count($list) > 10): ?><small><a href="<?= $siteUrl($row['code'], ['period' => $period->key, 'path' => $row['id']]) ?>">Voir toutes les variantes</a></small><?php endif ?>
+                                        <?php if (count($list) > 10): ?><small><a href="<?= $siteUrl($row['code'], $period->query() + ['path' => $row['id']]) ?>">Voir toutes les variantes</a></small><?php endif ?>
                                     </details>
                                 </li>
                             <?php endif ?>
@@ -194,7 +202,7 @@ $address = static function (array $row, bool $isVariant) use ($e, $siteUrl, $sit
     </div>
     <?php if ($site !== null): ?>
     <p class="export">
-        <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . "/export?period=$period->key") ?>">Exporter cette période (CSV)</a>
+        <?php if ($period->key !== 'all'): ?><a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . "/export?" . http_build_query($period->query())) ?>">Exporter cette période (CSV)</a><?php endif ?>
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/export?period=all') ?>">Exporter tout l’historique (CSV)</a>
         <a class="button quiet" href="<?= $e("$base/site/" . rawurlencode($site['code']) . '/backup') ?>">Sauvegarder ce site</a>
         <a class="button quiet" href="<?= $e("$base/integration?" . http_build_query(['site' => $site['code']])) ?>">Intégration</a>

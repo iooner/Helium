@@ -224,10 +224,16 @@ final readonly class Admin
             'calls' => (int) $site['calls'],
             'active' => $active[$site['id']] ?? 0,
         ] + $site, $this->app->sites->withCounts(strtotime('today', $now), $this->app->settings->ignoresErrors()));
+        $uses = $this->app->sites->uses($now);
+        $services = array_map(
+            fn (array $site): array => ['program' => $this->app->sites->mainProgram($site['id'], $now)] + $site,
+            array_filter($sites, static fn (array $site): bool => $uses[$site['id']]['service']),
+        );
 
         return $this->page($request, $session, 'home', [
             'sites' => $sites,
-            'services' => $this->app->sites->services($now),
+            'websites' => array_filter($sites, static fn (array $site): bool => $uses[$site['id']]['site']),
+            'services' => $services,
             'pending' => $this->app->sites->pending(),
             'ignoresErrors' => $this->app->settings->ignoresErrors(),
             'url' => $request->origin . $request->basePath,
@@ -236,10 +242,11 @@ final readonly class Admin
 
     private function cascade(Request $request, Session $session): Response
     {
-        $services = $this->app->sites->services(time());
+        $uses = $this->app->sites->uses(time());
         $groups = ['Sites' => [], 'Services' => []];
         foreach ($this->app->sites->all() as $site) {
-            $groups[isset($services[$site['id']]) ? 'Services' : 'Sites'][] = $site['domain'];
+            // Une seule case par domaine, même s'il est les deux.
+            $groups[$uses[$site['id']]['site'] ? 'Sites' : 'Services'][] = $site['domain'];
         }
 
         return $this->page($request, $session, 'cascade', [
@@ -265,7 +272,7 @@ final readonly class Admin
         ]);
     }
 
-    /** Exemples à copier pour compter les appels d'un service. Contiennent sa clé. */
+    /** Codes à copier selon l'usage du domaine. Ceux d'un service contiennent sa clé. */
     private function integration(Request $request, Session $session): Response
     {
         $site = $this->app->sites->findByCode($request->text('site', 253));
@@ -273,11 +280,14 @@ final readonly class Admin
             return Response::text(404, 'Site introuvable');
         }
 
+        $uses = $this->app->sites->uses(time())[$site['id']];
+
         return $this->page($request, $session, 'integration', [
-            'title' => 'Service',
+            'title' => 'Intégration',
+            'isSite' => $uses['site'],
             'site' => $site,
             'url' => $request->origin . $request->basePath,
-            'key' => $this->app->calls()->key($site['domain']),
+            'key' => $uses['service'] ? $this->app->calls()->key($site['domain']) : null,
         ]);
     }
 
@@ -307,19 +317,26 @@ final readonly class Admin
         $now = time();
         $this->app->maintain($now);
 
-        $period = Period::fromKey($request->text('period', 5), $now);
+        $first = $this->app->sites->firstHour($site['id']) ?? $now;
+        $period = self::period($request, $now, $first);
         $ignoresErrors = $this->app->settings->ignoresErrors();
         $stats = new Stats($this->app->db, $site['id'], $period, (int) $request->text('path', 20) ?: null, $ignoresErrors);
 
         return $this->page($request, $session, 'site', [
             'title' => $site['domain'],
             'site' => $site,
-            'isService' => isset($this->app->sites->services($now)[$site['id']]),
+            'isService' => !$this->app->sites->uses($now)[$site['id']]['site'],
             'period' => $period,
+            'first' => date('Y-m-d', $first),
             'stats' => $stats,
             'ignoresErrors' => $ignoresErrors,
             'active' => $this->app->sessions->active($now - self::ACTIVE)[$site['id']] ?? 0,
         ]);
+    }
+
+    private static function period(Request $request, int $now, int $first): Period
+    {
+        return Period::choose($request->text('period', 9), $request->text('from', 10), $request->text('to', 10), $now, $first);
     }
 
     /** Statistiques de tous les sites additionnées. */
@@ -327,7 +344,8 @@ final readonly class Admin
     {
         $now = time();
         $this->app->maintain($now);
-        $period = Period::fromKey($request->text('period', 5), $now);
+        $first = $this->app->sites->firstHour(null) ?? $now;
+        $period = self::period($request, $now, $first);
         $ignoresErrors = $this->app->settings->ignoresErrors();
 
         return $this->page($request, $session, 'site', [
@@ -335,6 +353,7 @@ final readonly class Admin
             'site' => null,
             'sites' => $this->app->sites->visitors($period, $ignoresErrors),
             'period' => $period,
+            'first' => date('Y-m-d', $first),
             'stats' => new Stats($this->app->db, null, $period, ignoresErrors: $ignoresErrors),
             'ignoresErrors' => $ignoresErrors,
             'active' => array_sum($this->app->sessions->active($now - self::ACTIVE)),
@@ -346,7 +365,9 @@ final readonly class Admin
     {
         $this->app->settings->ignoreErrors($request->text('ignore_errors', 1) === '1');
         $query = http_build_query(array_filter([
-            'period' => $request->text('period', 5),
+            'period' => $request->text('period', 9),
+            'from' => $request->text('from', 10),
+            'to' => $request->text('to', 10),
             'path' => $request->text('path', 20),
         ]));
 
@@ -361,12 +382,16 @@ final readonly class Admin
         }
         $now = time();
         $this->app->maintain($now);
-        $key = $request->text('period', 5);
-        $period = $key === 'all' ? null : Period::fromKey($key, $now);
+        $period = self::period($request, $now, $this->app->sites->firstHour($site['id']) ?? $now);
+        $name = match ($period->key) {
+            'all' => 'tout',
+            'custom' => implode('_', $period->days()),
+            default => $period->key,
+        };
 
-        return new Response(200, (new Export($this->app->db, $site['id']))->csv($period), [
+        return new Response(200, (new Export($this->app->db, $site['id']))->csv($period->key === 'all' ? null : $period), [
             'Content-Type' => 'text/csv; charset=utf-8',
-            'Content-Disposition' => sprintf('attachment; filename="helium-%s-%s.csv"', $site['domain'], $period->key ?? 'tout'),
+            'Content-Disposition' => sprintf('attachment; filename="helium-%s-%s.csv"', $site['domain'], $name),
             'Cache-Control' => 'no-store',
         ]);
     }

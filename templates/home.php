@@ -1,6 +1,3 @@
-<?php
-$websites = array_filter($sites, static fn (array $site): bool => !isset($services[$site['id']]));
-?>
 <main>
     <h1>Mes sites</h1>
     <?php if ($flash): ?>
@@ -52,7 +49,7 @@ $websites = array_filter($sites, static fn (array $site): bool => !isset($servic
             <tbody id="rows" data-live>
             <?php foreach ($websites as $site): ?>
                 <tr data-id="<?= $e($site['id']) ?>">
-                    <th><a href="<?= $e($base) ?>/site/<?= $e(rawurlencode($site['code'])) ?>"><?= $e($site['domain']) ?></a><?php if ($site['calls'] > 0): ?> <small><?= $number($site['calls']) ?> appel<?= $site['calls'] > 1 ? 's' : '' ?></small><?php endif ?></th>
+                    <th><a href="<?= $e($base) ?>/site/<?= $e(rawurlencode($site['code'])) ?>"><?= $e($site['domain']) ?></a></th>
                     <?php foreach ($counters as $key => $label): ?><td><?= $number($site[$key]) ?></td><?php endforeach ?>
                 </tr>
             <?php endforeach ?>
@@ -67,12 +64,12 @@ $websites = array_filter($sites, static fn (array $site): bool => !isset($servic
                 <table class="sites">
                     <thead><tr><th>Service</th><th>Appels aujourd’hui</th><th>Dernier appel</th><th>Programme principal</th></tr></thead>
                     <tbody>
-                    <?php foreach ($sites as $site): if (!isset($services[$site['id']])) { continue; } ?>
+                    <?php foreach ($services as $site): ?>
                         <tr>
                             <th><a href="<?= $e($base) ?>/site/<?= $e(rawurlencode($site['code'])) ?>"><?= $e($site['domain']) ?></a></th>
                             <td><?= $number($site['calls']) ?></td>
                             <td><?= $site['last_call_at'] === null ? 'Aucun' : $e(Helium\Text::moment($site['last_call_at'], time())) ?></td>
-                            <td><?= $e($services[$site['id']] ?: '–') ?></td>
+                            <td><?= $e($site['program'] ?: '–') ?></td>
                         </tr>
                     <?php endforeach ?>
                     </tbody>
@@ -88,32 +85,23 @@ $websites = array_filter($sites, static fn (array $site): bool => !isset($servic
         <button>Ajouter un site</button>
         <button class="link" name="service" value="1">Ajouter un service, sans page HTML</button>
     </form>
+    <p class="help">Un domaine peut être les deux : ajoutez-le avec chaque bouton.</p>
 
     <?php if ($sites): ?>
         <section>
             <h2>Intégration</h2>
-            <?php $snippets = [
-                'script' => ['Script', 'Le moyen habituel, le même pour tous vos sites. À coller avant <code>&lt;/head&gt;</code>.', "<script defer src=\"$url/s.js\"></script>"],
-                'pixel' => ['Image de secours', 'Facultative, en plus du script. À coller avant <code>&lt;/body&gt;</code> pour compter aussi les visiteurs sans JavaScript.',
-                    "<noscript><img src=\"$url/c\" referrerpolicy=\"no-referrer-when-downgrade\" alt=\"\"></noscript>"],
-            ] ?>
-            <?php foreach ($snippets as $id => [$name, $help, $code]): ?>
-                <h3><?= $name ?></h3>
-                <p><?= $help ?></p>
-                <div class="snippet">
-                    <code id="<?= $id ?>"><?= $e($code) ?></code>
-                    <button type="button" data-copy="<?= $id ?>">Copier</button>
-                </div>
-            <?php endforeach ?>
-            <h3>Service</h3>
-            <p>Pour une API, un flux, un script ou une tâche planifiée, sans page HTML. Helium y compte des appels, pas des visiteurs. Exemples en PHP et en curl, avec une clé propre à chaque domaine.</p>
-            <form class="row" action="<?= $e($base) ?>/integration">
-                <label for="site">Domaine</label>
-                <select id="site" name="site">
-                    <?php foreach ($sites as $site): ?><option value="<?= $e($site['code']) ?>"><?= $e($site['domain']) ?></option><?php endforeach ?>
-                </select>
-                <button>Voir le code</button>
-            </form>
+            <?php if ($websites) { require __DIR__ . '/snippets.php'; } ?>
+            <?php if ($services): ?>
+                <h3>Service</h3>
+                <p>Pour une API, un flux, un script ou une tâche planifiée, sans page HTML. Helium y compte des appels, pas des visiteurs. Exemples en PHP et en curl, avec une clé propre à chaque domaine.</p>
+                <form class="row" action="<?= $e($base) ?>/integration">
+                    <label for="site">Domaine</label>
+                    <select id="site" name="site">
+                        <?php foreach ($services as $site): ?><option value="<?= $e($site['code']) ?>"><?= $e($site['domain']) ?></option><?php endforeach ?>
+                    </select>
+                    <button>Voir le code</button>
+                </form>
+            <?php endif ?>
         </section>
     <?php endif ?>
 </main>

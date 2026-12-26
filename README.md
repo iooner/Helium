@@ -18,6 +18,8 @@ GoatCounter est un super outil, et Helium partage sa vision de la vie privée. M
 
 - Visiteurs, pages vues, taux de rebond, visiteurs en ce moment, référents, campagnes, pays, langues, navigateurs, systèmes et écrans.
 - Événements, liens sortants, téléchargements et pages en erreur.
+- Appels d'une API, d'un flux ou d'une tâche planifiée, comptés à part des visites.
+- Passages en direct dans la cascade, et statistiques sur la période de votre choix.
 - Plusieurs sites et sous-domaines, séparés ou additionnés.
 - Sauvegarde et restauration, export en CSV, import depuis Umami.
 - Du PHP sans dépendance, avec SQLite ou PostgreSQL. Il fonctionne sur un hébergement mutualisé et se gère entièrement depuis le navigateur.
@@ -45,13 +47,26 @@ Remplacez les fichiers sans toucher à `data/` ni à `config.php`. Helium met la
 
 ## Suivre un site
 
-Ajoutez son domaine dans Helium, avec « Ajouter un site » ou « Ajouter un service ». L'accueil donne alors le code à copier, de trois façons :
+Ajoutez son domaine dans Helium, avec « Ajouter un site » ou « Ajouter un service ». Helium donne alors les codes de ce type, et seulement ceux-là, sur l'accueil et avec le bouton « Intégration », sous les statistiques du domaine :
 
-| Moyen | Pour | Compte |
-| --- | --- | --- |
-| Script | Un site web | Visiteurs, pages, événements |
-| Image de secours | Les visiteurs sans JavaScript | Visiteurs, pages |
-| Service | Une API, un flux, un script, une tâche planifiée | Appels |
+| Type | Code | Pour | Compte |
+| --- | --- | --- | --- |
+| Site | Script | Un site web | Visiteurs, pages, événements |
+| Site | Image de secours | Les visiteurs sans JavaScript | Visiteurs, pages |
+| Service | PHP ou curl | Une API, un flux, un script, une tâche planifiée | Appels |
+
+### Site et service à la fois
+
+Un domaine peut avoir des pages et une API. Il n'est enregistré qu'une fois, avec deux usages : ajoutez-le une seconde fois, avec l'autre bouton. Rien n'est à recoller et ses statistiques sont gardées.
+
+- Sur l'accueil, il apparaît dans les deux blocs : ses visites dans « Mes sites », ses appels dans « Services ».
+- Sa page de statistiques réunit les deux, sans mélanger visiteurs et appels.
+- Le bouton « Intégration » donne les codes des deux usages.
+- Dans la cascade, il garde une seule case, sous « Sites ».
+
+Les données reçues comptent aussi : des visites dans les 30 derniers jours font d'un service aussi un site, et des appels dans les 30 derniers jours font d'un site aussi un service. Passé ce délai, seul l'usage choisi reste. Un usage choisi ne se retire pas : il faut supprimer le domaine, avec ses statistiques.
+
+Un domaine ajouté avec une version qui n'enregistrait pas ce choix est classé d'après ses données : service s'il a déjà été appelé et n'a pas eu de visite depuis 30 jours, site sinon.
 
 ### Script
 
@@ -108,11 +123,11 @@ Helium répond 204 si l'appel est compté, 403 si le domaine ou la clé est inco
 Helium compte des appels, pas des visiteurs. De celui qui appelle, il reçoit seulement, et si le code les transmet :
 
 - **Son programme** (`program`) : nom et version majeure, comme `curl 8` ou `Firefox 140`. L'exemple PHP le déduit du user-agent, dont le reste ne quitte pas votre serveur. L'appelant choisit ce nom, qui peut donc être faux. Au-delà de 200 programmes par domaine, les nouveaux sont réunis sous « Autres ».
-- **Son pays** (`country`, comme `BE`) : l'exemple PHP le transmet si votre domaine passe par Cloudflare, qui le fournit. Sinon, la liste des pays n'apparaît pas. Sans Cloudflare, un appelant peut aussi l'inventer.
+- **Son pays** (`country`, comme `BE`) : l'exemple PHP le transmet si votre domaine passe par Cloudflare, qui le fournit. Sinon, il envoie l'adresse IP dans l'en-tête `X-Helium-IP` : Helium y cherche le pays, si la base des pays est installée, puis l'oublie. Sans Cloudflare, un appelant peut aussi inventer son pays.
 
 N'envoyez jamais un user-agent entier : Helium compterait « Inconnu », mais il resterait dans les journaux du serveur.
 
-L'accueil range à part, dans « Services », les domaines qui ne reçoivent que des appels : aucun réglage à faire. Tant qu'un domaine n'a aucune donnée, il est rangé selon le bouton qui l'a ajouté. Ce bloc montre les appels du jour, le dernier appel et le programme principal des 30 derniers jours. Un domaine qui a eu des visites dans les 30 derniers jours reste dans les sites, avec ses appels en plus.
+Le bloc « Services » de l'accueil montre les appels du jour, le dernier appel et le programme principal des 30 derniers jours.
 
 ### Si rien ne remonte
 
@@ -215,7 +230,7 @@ visitée, dans ses propres journaux d'accès : c'est à régler chez l'hébergeu
 `sha256(sel du jour, IP, user-agent, site)` désigne une session, identifiée par un UUID aléatoire.
 Le hash n'est pas copié dans les hits.
 
-L'appel d'un service n'a pas de session. Seuls sont gardés des totaux, par heure pour l'adresse, par jour pour le programme et le pays, et l'heure du dernier appel. L'IP de l'appelant n'est pas transmise à Helium.
+L'appel d'un service n'a pas de session. Seuls sont gardés des totaux, par heure pour l'adresse, par jour pour le programme et le pays, et l'heure du dernier appel. L'IP de l'appelant, transmise si son pays n'est pas déjà connu, sert à le trouver et n'est jamais enregistrée.
 
 | Donnée | Durée de vie |
 | --- | --- |
@@ -267,16 +282,16 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 ### Priorité haute
 
 - [ ] Mise à jour guidée, voire automatique, avec sauvegardes
-- [ ] Alertes : pic de visites, nouvelle page 404, site muet
+- [ ] Alertes : pic de visites, nouvelle page 404, site ou service muet
 - [ ] API
 
 ### Priorité moyenne
 
-- [ ] Choix libre des dates de la période
 - [ ] Vue de toutes les pages avec leur courbe, filtre par adresse
 - [ ] Lien public en lecture seule
 - [ ] Interface en anglais
 - [ ] Gestion des pages : fusion et suppression
+- [ ] Retirer un usage, site ou service, sans supprimer le domaine
 - [ ] Notes sur le graphique
 - [ ] Plusieurs utilisateurs
 
@@ -286,7 +301,7 @@ Avec PostgreSQL, les tests **effacent tout le schéma `public`** de la base dés
 - [ ] Résumé par e-mail le lundi
 - [ ] Statistiques intégrables dans un autre site
 - [ ] Compatibilité MySQL
-- [ ] Migration d'un type de base à l'autre
+- [ ] Migration complète d'un type de base à l'autre, avec le compte et les réglages. Les sites et leurs totaux passent déjà par la sauvegarde
 - [ ] Filtres croisés
 
 ## Licence

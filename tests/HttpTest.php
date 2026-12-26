@@ -117,9 +117,20 @@ final class HttpTest extends TestCase
         self::assertStringContainsString("<script defer src=\"http://$this->address/s.js\"></script>", $home);
         self::assertStringContainsString("<noscript><img src=\"http://$this->address/c\"", $home);
         self::assertStringNotContainsString($key, $home);
+        self::assertStringNotContainsString('<h3>Service</h3>', $home);
+
+        // Un site ne montre que ses codes, et un domaine appelé sans que son type soit enregistré que ceux d'un service.
+        $page = $this->request('GET', '/integration?site=example.org')[2];
+        self::assertStringContainsString('id="script"', $page);
+        self::assertStringNotContainsString('id="php"', $page);
+        self::assertStringNotContainsString($key, $page);
+        $this->app->db->run("UPDATE sites SET settings = '{}'");
+        $this->app->calls()->record('example.org', $key, '/', time());
+        $this->app->db->run('DELETE FROM hit_counts');
 
         [$status, , $page] = $this->request('GET', '/integration?site=example.org');
         self::assertSame(200, $status);
+        self::assertStringNotContainsString('id="script"', $page);
         self::assertSame(404, $this->request('GET', '/integration?site=inconnu.org')[0]);
 
         // Le code proposé est exécuté tel quel.
@@ -198,14 +209,29 @@ final class HttpTest extends TestCase
         $home = $this->request('GET', '/')[2];
         self::assertStringContainsString('<td>Aucun</td>', $home);
         self::assertStringNotContainsString('id="ranking"', $home);
+        self::assertStringNotContainsString('id="script"', $home);
+        self::assertStringContainsString('<option value="api.example.org">', $home);
         self::assertStringContainsString('Service, aucun appel', $this->request('GET', '/site/api.example.org')[2]);
 
         self::assertSame('/', $this->location($this->submit('/', '/sites', ['domain' => 'api.example.org', 'service' => '1'])));
         self::assertStringContainsString('déjà suivi', $this->request('GET', '/')[2]);
 
-        // Une visite le range parmi les sites.
-        $this->request('GET', '/c?p=/', '', ['Origin: https://api.example.org']);
-        self::assertStringContainsString('id="ranking"', $this->request('GET', '/')[2]);
+        // Ajouté aussi comme site, il est dans les deux blocs, avec les codes des deux.
+        self::assertSame('/', $this->location($this->submit('/', '/sites', ['domain' => 'api.example.org'])));
+        $home = $this->request('GET', '/')[2];
+        foreach (['id="ranking"', '<h2>Services</h2>', 'id="script"', '<h3>Service</h3>'] as $expected) {
+            self::assertStringContainsString($expected, $home);
+        }
+        self::assertSame(2, substr_count($home, 'href="/site/api.example.org"'));
+        $page = $this->request('GET', $location)[2];
+        foreach (['id="script"', 'id="pixel"', 'id="php"', 'id="curl"'] as $expected) {
+            self::assertStringContainsString($expected, $page);
+        }
+        self::assertSame(1, substr_count($this->request('GET', '/cascade')[2], 'value="api.example.org"'));
+
+        // Un simple site n'est pas proposé parmi les services.
+        $this->submit('/', '/sites', ['domain' => 'example.org']);
+        self::assertStringNotContainsString('<option value="example.org">', $this->request('GET', '/')[2]);
     }
 
     public function testCascadeShowsNewPassages(): void
@@ -304,6 +330,32 @@ final class HttpTest extends TestCase
         );
 
         self::assertStringContainsString('>example.org/article</a>', $this->request('GET', '/all?period=today')[2]);
+        foreach (['/site/example.org', '/all'] as $path) {
+            self::assertStringContainsString(
+                '<a href="?period=yesterday" aria-current="true">Hier</a>',
+                $this->request('GET', "$path?period=yesterday")[2],
+            );
+        }
+        self::assertStringContainsString(
+            'filename="helium-example.org-yesterday.csv"',
+            $this->request('GET', '/site/example.org/export?period=yesterday')[1],
+        );
+        $today = date('Y-m-d');
+        foreach (['/site/example.org', '/all'] as $path) {
+            self::assertStringContainsString('<a href="?period=all" aria-current="true">Tout</a>', $this->request('GET', "$path?period=all")[2]);
+            // Avant la première donnée : ramené à aujourd'hui, seul jour connu.
+            $page = $this->request('GET', "$path?period=custom&from=2020-01-01&to=%22%3E%3Cb%3E")[2];
+            self::assertStringContainsString("name=\"from\" value=\"$today\" min=\"$today\" max=\"$today\"", $page);
+            self::assertStringContainsString("?period=custom&amp;from=$today&amp;to=$today&amp;path=1\"", $page);
+        }
+        self::assertStringContainsString(
+            "filename=\"helium-example.org-{$today}_$today.csv\"",
+            $this->request('GET', '/site/example.org/export?period=custom&from=2020-01-01')[1],
+        );
+        self::assertStringEndsWith(
+            '/site/example.org?period=custom&from=2026-01-01&to=2026-01-02',
+            $this->location($this->submit('/site/example.org', '/site/example.org?period=custom&from=2026-01-01&to=2026-01-02', ['ignore_errors' => '0'])),
+        );
         [$status, $headers, $csv] = $this->request('GET', '/site/example.org/export?period=all');
         self::assertSame(200, $status);
         self::assertStringContainsString('attachment; filename="helium-example.org-tout.csv"', $headers);

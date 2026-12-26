@@ -66,11 +66,13 @@ final class CallsTest extends DatabaseTestCase
     public function testDomainWithOnlyCallsIsAService(): void
     {
         $sites = $this->app->sites;
-        self::assertSame([], $sites->services(self::NOON));
+        $this->app->db->run("UPDATE sites SET settings = '{}'"); // ajouté avant que le choix soit enregistré
+        self::assertSame([$this->siteId => ['site' => true, 'service' => false]], $sites->uses(self::NOON));
         $this->call('/', 'curl 8');
         $this->call('/', 'curl 8');
         $this->call('/', 'cron');
-        self::assertSame([$this->siteId => 'curl 8'], $sites->services(self::NOON));
+        self::assertSame([$this->siteId => ['site' => false, 'service' => true]], $sites->uses(self::NOON));
+        self::assertSame('curl 8', $sites->mainProgram($this->siteId, self::NOON));
         self::assertSame(self::NOON, $sites->findByCode('api.example.org')['last_call_at']);
 
         // Un appel plus ancien, comme dans une restauration, ne recule pas l'heure.
@@ -78,14 +80,60 @@ final class CallsTest extends DatabaseTestCase
         $sites->refreshLastCall($this->siteId);
         self::assertSame(self::NOON, $sites->findByCode('api.example.org')['last_call_at']);
 
-        // Une visite récente en refait un site, pour 30 jours.
+        // Une visite récente en fait aussi un site, pour 30 jours.
         $this->app->collector()->collect(new Request('GET', '/c', ['p' => '/'], [
             'user-agent' => 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0',
             'origin' => 'https://api.example.org',
         ], '203.0.113.7'), self::NOON);
         $this->app->maintain(self::NOON);
-        self::assertSame([], $sites->services(self::NOON));
-        self::assertSame([$this->siteId => ''], $sites->services(self::NOON + 31 * 86400));
+        self::assertSame([$this->siteId => ['site' => true, 'service' => true]], $sites->uses(self::NOON));
+        self::assertSame([$this->siteId => ['site' => false, 'service' => true]], $sites->uses(self::NOON + 31 * 86400));
+        self::assertSame('', $sites->mainProgram($this->siteId, self::NOON + 31 * 86400));
+    }
+
+    public function testChosenUseOutlivesTheData(): void
+    {
+        $sites = $this->app->sites;
+        self::assertSame([$this->siteId => ['site' => true, 'service' => false]], $sites->uses(self::NOON));
+        $this->call('/');
+        self::assertSame([$this->siteId => ['site' => true, 'service' => true]], $sites->uses(self::NOON));
+        self::assertSame([$this->siteId => ['site' => true, 'service' => false]], $sites->uses(self::NOON + 31 * 86400));
+    }
+
+    public function testDomainCanBeBothSiteAndService(): void
+    {
+        $sites = $this->app->sites;
+        $this->app->db->run('UPDATE sites SET settings = ?', ['{"subdomains":true}']);
+        self::assertSame('api.example.org', $sites->add('api.example.org', true));
+        self::assertSame(1, $this->countRows('sites'));
+        self::assertSame([$this->siteId => ['site' => true, 'service' => true]], $sites->uses(self::NOON));
+        self::assertTrue($sites->findByDomain('api.example.org')['settings']['subdomains']);
+
+        $sites->add('flux.example.org', true);
+        $id = $sites->findByDomain('flux.example.org')['id'];
+        self::assertSame(['site' => false, 'service' => true], $sites->uses(self::NOON)[$id]);
+        $sites->add('flux.example.org');
+        self::assertSame(['site' => true, 'service' => true], $sites->uses(self::NOON)[$id]);
+
+        foreach ([true, false] as $isService) {
+            try {
+                $sites->add('flux.example.org', $isService);
+                self::fail('Exception attendue');
+            } catch (\InvalidArgumentException $e) {
+                self::assertStringContainsString('déjà suivi', $e->getMessage());
+            }
+        }
+
+        // Une sauvegarde garde les deux choix.
+        $file = tempnam(sys_get_temp_dir(), 'helium');
+        file_put_contents($file, $this->app->backup()->create(null, self::NOON));
+        $this->app->db->run('DELETE FROM sites');
+        $this->app->backup()->restore($file, self::NOON);
+        unlink($file);
+        self::assertSame(
+            [['site' => true, 'service' => true], ['site' => true, 'service' => true]],
+            array_values($sites->uses(self::NOON)),
+        );
     }
 
     public function testMoment(): void
@@ -121,7 +169,8 @@ final class CallsTest extends DatabaseTestCase
         self::assertSame(1, $this->stats()->calls());
         self::assertSame([['label' => 'curl 8', 'count' => 1]], $this->stats()->callers('programs'));
         self::assertSame([['label' => 'Belgique', 'count' => 1]], $this->stats()->callers('countries'));
-        self::assertSame([$this->siteId => 'curl 8'], $this->app->sites->services(self::NOON));
+        self::assertTrue($this->app->sites->uses(self::NOON)[$this->siteId]['service']);
+        self::assertSame('curl 8', $this->app->sites->mainProgram($this->siteId, self::NOON));
     }
 
     public function testCallersAreCounted(): void

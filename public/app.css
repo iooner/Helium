@@ -209,6 +209,9 @@ header:has(+ .wide) { width: min(64rem, 100% - 2rem); }
 .periods a { padding: .5rem .75rem; border-radius: .5rem; text-decoration: none; }
 .periods a:hover { background: var(--bar); }
 .periods [aria-current] { background: var(--accent); color: var(--on-accent); }
+.dates { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .5rem; }
+.dates label { display: flex; align-items: center; gap: .5rem; margin: 0; font-weight: 400; }
+.dates input { width: auto; }
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: 1.5rem; overflow-wrap: anywhere; }
 .filter span { margin-right: auto; }
 

@@ -246,6 +246,80 @@ final class StatsTest extends DatabaseTestCase
         self::assertSame(1, $stats->totals(previous: true)['views']);
     }
 
+    public function testYesterdayIsAFullDay(): void
+    {
+        $midnight = strtotime('today', self::NOON);
+        foreach ([$midnight - self::DAY - 1, $midnight - self::DAY, $midnight - 1, $midnight] as $i => $at) {
+            $this->hit("/$i", at: $at);
+        }
+        $this->app->maintain(self::NOON);
+
+        $stats = $this->stats('yesterday');
+        self::assertSame(['/1', '/2'], $this->sortedValues(array_column($stats->pages(), 'label')));
+        self::assertSame(2, $stats->totals()['views']);
+        self::assertSame(1, $stats->totals(previous: true)['views'], 'comparé à toute la journée d’avant');
+        $series = $stats->series();
+        self::assertCount(24, $series);
+        self::assertSame([1, 1], [$series[0]['views'], $series[23]['views']]);
+
+        $csv = (new Export($this->app->db, $this->siteId))->csv(Period::fromKey('yesterday', self::NOON));
+        self::assertStringContainsString("\n2026-12-23;Total;", $csv);
+        self::assertStringNotContainsString('2026-12-22', $csv);
+        self::assertStringNotContainsString('2026-12-24', $csv);
+    }
+
+    public function testChosenDatesStayBetweenFirstDataAndToday(): void
+    {
+        $first = self::NOON - 10 * self::DAY;
+        foreach ([
+            'jours passés' => ['2026-12-20', '2026-12-22', '2026-12-20 00:00:00', '2026-12-22 23:59:59', 3],
+            'jusqu’à maintenant' => ['2026-12-23', '2026-12-24', '2026-12-23 00:00:00', '2026-12-24 12:00:00', 2],
+            'un seul jour' => ['2026-12-20', '2026-12-20', '2026-12-20 00:00:00', '2026-12-20 23:59:59', 24],
+            'ordre inversé' => ['2026-12-22', '2026-12-20', '2026-12-20 00:00:00', '2026-12-22 23:59:59', 3],
+            'trop large' => ['2020-01-01', '2030-01-01', '2026-12-14 00:00:00', '2026-12-24 12:00:00', 11],
+            'avant la première donnée' => ['2020-01-01', '2020-02-01', '2026-12-14 00:00:00', '2026-12-14 23:59:59', 24],
+            'dates invalides' => ['2026-02-31', "2026-12-20\n", '2026-12-14 00:00:00', '2026-12-24 12:00:00', 11],
+        ] as $case => [$from, $to, $start, $end, $points]) {
+            $period = Period::choose('custom', $from, $to, self::NOON, $first);
+            self::assertSame([$start, $end], [$period->from->format('Y-m-d H:i:s'), $period->to->format('Y-m-d H:i:s')], $case);
+            self::assertCount($points, $period->buckets(), $case);
+        }
+
+        $period = Period::choose('custom', '2026-12-20', '2026-12-22', self::NOON, $first);
+        self::assertSame(['period' => 'custom', 'from' => '2026-12-20', 'to' => '2026-12-22'], $period->query());
+        self::assertSame(['from' => '2026-12-17', 'to' => '2026-12-19'], $period->previous()->days());
+    }
+
+    public function testEverythingStartsAtTheFirstData(): void
+    {
+        self::assertNull($this->app->sites->firstHour($this->siteId));
+        self::assertNull($this->app->sites->firstHour(null));
+
+        $this->app->sites->add('autre.be');
+        $old = strtotime('2026-01-31 15:20', self::NOON);
+        $this->hit('/a', at: $old);
+        $this->hit('/a', at: self::NOON);
+        $this->hit('/b', at: self::NOON - self::DAY, origin: 'https://autre.be');
+        $this->app->maintain(self::NOON);
+
+        $first = $this->app->sites->firstHour($this->siteId);
+        self::assertSame(strtotime('2026-01-31 15:00', self::NOON), $first);
+        self::assertSame($first, $this->app->sites->firstHour(null));
+        $other = $this->app->sites->findByDomain('autre.be')['id'];
+        self::assertSame(self::NOON - self::DAY, $this->app->sites->firstHour($other));
+
+        $stats = new Stats($this->app->db, $this->siteId, Period::choose('all', '', '', self::NOON, $first));
+        self::assertSame(2, $stats->totals()['views']);
+        self::assertSame(0, $stats->totals(previous: true)['views']);
+        // Commencer un 31 ne fait sauter aucun mois.
+        $series = $stats->series();
+        self::assertSame(
+            array_map(static fn (int $month): string => sprintf('%02d/2026', $month), range(1, 12)),
+            array_column($series, 'label'),
+        );
+        self::assertSame([1, 1], [$series[0]['views'], $series[11]['views']]);
+    }
+
     public function testSeriesCoversTheWholePeriod(): void
     {
         $this->hit('/a', at: self::NOON - 2 * self::DAY);
